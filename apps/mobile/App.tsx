@@ -155,6 +155,18 @@ function Shell() {
       .then((v) => v === '1' && setAllowed(true))
       .catch(() => undefined);
   }, [walletAddress]);
+  // Sign out forgets this phone's onboarding answers too, so the next sign-in
+  // walks through Connect, Contacts and Allow again. (iOS keeps these saved
+  // values even after the app is deleted.)
+  const signOut = async () => {
+    await Promise.all(
+      [CONNECT_SEEN, CONTACTS_SKIPPED, ...(walletAddress ? [allowKey(walletAddress)] : [])].map((key) =>
+        SecureStore.deleteItemAsync(key).catch(() => undefined),
+      ),
+    );
+    setAllowed(false);
+    await privy.logout();
+  };
   const lastSynced = useRef<string | null>(null);
   // loading → ready, or needsPhone when an email sign-in still has to text Wren.
   const [sessionState, setSessionState] = useState<'loading' | 'ready' | 'needsPhone'>('loading');
@@ -346,7 +358,7 @@ function Shell() {
           })();
         }}
         onExpired={() => setExchangeNonce((n) => n + 1)}
-        onSignOut={() => void privy.logout()}
+        onSignOut={() => void signOut()}
       />
     );
   }
@@ -502,7 +514,7 @@ function Shell() {
           onAddCash={() => go({ name: 'addCash' })}
           onSignOut={() => {
             home();
-            void privy.logout();
+            void signOut();
           }}
         />
       )}
