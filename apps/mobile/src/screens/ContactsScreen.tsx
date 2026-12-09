@@ -80,19 +80,22 @@ export function ContactsScreen({ access, onDone, onSkip }: Props) {
   );
 }
 
-const SYNCED_AT = 'wren.contacts.syncedAt';
-const SYNC_EVERY_MS = 24 * 60 * 60 * 1000;
+const SYNCED_FOR = 'wren.contacts.syncedFor';
 
-/** The quiet launch-time sync: at most once a day, and right after sign-in. */
-export async function syncContactsIfDue(): Promise<void> {
-  const last = Number((await SecureStore.getItemAsync(SYNCED_AT).catch(() => null)) ?? 0);
-  if (Date.now() - last < SYNC_EVERY_MS) return;
+/**
+ * Upload once per account on this phone, right after sign-in, when iOS
+ * already allows Contacts. No repeat uploads on later launches (Apple
+ * 5.1.2: no contact database beyond what the feature needs).
+ */
+export async function syncContactsOnce(accountId: string): Promise<void> {
+  const done = await SecureStore.getItemAsync(SYNCED_FOR).catch(() => null);
+  if (done === accountId) return;
+  await SecureStore.setItemAsync(SYNCED_FOR, accountId).catch(() => undefined);
   await syncContacts();
 }
 
 /** Sends the phone's contacts to Wren. */
 export async function syncContacts(): Promise<void> {
-  void SecureStore.setItemAsync(SYNCED_AT, String(Date.now())).catch(() => undefined);
   try {
     const people = await loadContacts();
     const uploads = people

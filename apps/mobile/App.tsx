@@ -38,7 +38,7 @@ import { color } from './src/theme';
 
 import { SignInScreen } from './src/screens/SignInScreen';
 import { AllowScreen } from './src/screens/AllowScreen';
-import { ContactsScreen, syncContactsIfDue } from './src/screens/ContactsScreen';
+import { ContactsScreen, syncContactsOnce } from './src/screens/ContactsScreen';
 import { AccountScreen, HomeTab } from './src/screens/AccountScreen';
 import { StockPickScreen } from './src/screens/StockPickScreen';
 import { StockScreen } from './src/screens/StockScreen';
@@ -160,7 +160,7 @@ function Shell() {
   // values even after the app is deleted.)
   const signOut = async () => {
     await Promise.all(
-      [CONNECT_SEEN, CONTACTS_SKIPPED, 'wren.contacts.syncedAt', ...(walletAddress ? [allowKey(walletAddress)] : [])].map((key) =>
+      [CONNECT_SEEN, CONTACTS_SKIPPED, 'wren.contacts.syncedFor', ...(walletAddress ? [allowKey(walletAddress)] : [])].map((key) =>
         SecureStore.deleteItemAsync(key).catch(() => undefined),
       ),
     );
@@ -294,14 +294,14 @@ function Shell() {
       const access = await contactsAccess();
       if (cancelled) return;
       if (access === 'all') {
-        void syncContactsIfDue();
+        if (privy.user?.id) void syncContactsOnce(privy.user.id);
         setContactsGate('done');
         return;
       }
       const skipped = await SecureStore.getItemAsync(CONTACTS_SKIPPED);
       if (cancelled) return;
       if (skipped) {
-        if (access === 'limited') void syncContactsIfDue();
+        if (access === 'limited' && privy.user?.id) void syncContactsOnce(privy.user.id);
         setContactsGate('done');
         return;
       }
