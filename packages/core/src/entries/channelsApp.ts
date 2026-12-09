@@ -30,6 +30,7 @@ import { WalletAdapter } from "@/discovery/adapters/wallet.adapter.js";
 import { connectDb } from "@/discovery/db.js";
 import { ContactsAdapter } from "@/messaging/contacts.adapter.js";
 import { SenderIdMigration } from "@/messaging/senderId.migration.js";
+import { SmsConsentAdapter } from "@/messaging/smsConsent.adapter.js";
 import { imessageLiveness } from "@/imessage/liveness.js";
 import { WebhookDeliveryAdapter } from "@/imessage/webhook.adapter.js";
 import { buildSpectrumWebhookRoute } from "@/imessage/webhook.route.js";
@@ -108,6 +109,7 @@ export async function runChannelsApp(): Promise<void> {
       () => PhoneEscrowAdapter.createTable(),
       () => WebhookDeliveryAdapter.createTable(),
       () => WhatsappCursorAdapter.createTable(),
+      () => SmsConsentAdapter.createTable(),
     ];
     for (const setup of tableSetups) {
       await setup();
