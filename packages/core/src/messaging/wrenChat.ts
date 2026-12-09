@@ -16,7 +16,7 @@ export const WREN_STOP_REPLY =
   "Okay, Wren won't text you here anymore. Turn it back on anytime in the Wren app.";
 
 export const WREN_HELP_REPLY =
-  "Wren texts you here when someone sends you a stock. Questions? Email support@basemate.app. Reply STOP to stop these texts.";
+  "Wren texts you here when someone sends you a stock. Questions? Email mateo@basemate.app. Reply STOP to stop these texts.";
 
 function downloadUrl(): string | null {
   return process.env.WREN_DOWNLOAD_URL?.trim() || null;
