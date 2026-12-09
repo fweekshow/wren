@@ -79,6 +79,23 @@ export async function getContactsPermission(): Promise<ContactsPermissionRespons
   return getPermissionsAsync();
 }
 
+/** What iOS currently lets Wren see. iOS only shows its sheet while this is 'undetermined'. */
+export type ContactsAccess = 'undetermined' | 'all' | 'limited' | 'denied';
+
+export function readContactsAccess(res: ContactsPermissionResponse): ContactsAccess {
+  if (res.granted) return res.accessPrivileges === 'limited' ? 'limited' : 'all';
+  return res.canAskAgain ? 'undetermined' : 'denied';
+}
+
+export async function contactsAccess(): Promise<ContactsAccess> {
+  return readContactsAccess(await getPermissionsAsync());
+}
+
+/** iOS 18 limited access: Apple's picker for adding more people Wren can see. */
+export async function addContactsAccess(): Promise<void> {
+  await Contact.presentAccessPicker();
+}
+
 const CONTACT_FIELDS = [
   ContactField.GIVEN_NAME,
   ContactField.FAMILY_NAME,

@@ -23,7 +23,7 @@ import {
 import { useFonts as useDMMono, DMMono_400Regular, DMMono_500Medium } from '@expo-google-fonts/dm-mono';
 
 import { clearSession, getSession, setSession } from './src/auth';
-import { applyDialCode, getContactsPermission, Person } from './src/contacts';
+import { applyDialCode, contactsAccess, type ContactsAccess, Person } from './src/contacts';
 import type { Country } from './src/countries';
 import {
   exchangePrivySession,
@@ -38,7 +38,7 @@ import { color } from './src/theme';
 
 import { SignInScreen } from './src/screens/SignInScreen';
 import { AllowScreen } from './src/screens/AllowScreen';
-import { ContactsScreen } from './src/screens/ContactsScreen';
+import { ContactsScreen, syncContactsIfDue } from './src/screens/ContactsScreen';
 import { AccountScreen, HomeTab } from './src/screens/AccountScreen';
 import { StockPickScreen } from './src/screens/StockPickScreen';
 import { StockScreen } from './src/screens/StockScreen';
@@ -160,7 +160,7 @@ function Shell() {
   // values even after the app is deleted.)
   const signOut = async () => {
     await Promise.all(
-      [CONNECT_SEEN, CONTACTS_SKIPPED, ...(walletAddress ? [allowKey(walletAddress)] : [])].map((key) =>
+      [CONNECT_SEEN, CONTACTS_SKIPPED, 'wren.contacts.syncedAt', ...(walletAddress ? [allowKey(walletAddress)] : [])].map((key) =>
         SecureStore.deleteItemAsync(key).catch(() => undefined),
       ),
     );
@@ -279,7 +279,11 @@ function Shell() {
   const signedIn = !!privy.user;
   const [askSignIn, setAskSignIn] = useState(false);
   const [contactsGate, setContactsGate] = useState<'pending' | 'ask' | 'done'>('pending');
+  const [contactsState, setContactsState] = useState<Exclude<ContactsAccess, 'all'>>('undetermined');
 
+  // iOS shows its contacts sheet once per install, so a returning phone may
+  // already have answered. Full access: upload quietly, no screen. Otherwise
+  // show the step with the right button, unless they chose Not now.
   useEffect(() => {
     if (!signedIn) {
       setContactsGate('pending');
@@ -287,14 +291,22 @@ function Shell() {
     }
     let cancelled = false;
     (async () => {
-      const current = await getContactsPermission();
+      const access = await contactsAccess();
       if (cancelled) return;
-      if (current.granted || !current.canAskAgain) {
+      if (access === 'all') {
+        void syncContactsIfDue();
         setContactsGate('done');
         return;
       }
       const skipped = await SecureStore.getItemAsync(CONTACTS_SKIPPED);
-      if (!cancelled) setContactsGate(skipped ? 'done' : 'ask');
+      if (cancelled) return;
+      if (skipped) {
+        if (access === 'limited') void syncContactsIfDue();
+        setContactsGate('done');
+        return;
+      }
+      setContactsState(access);
+      setContactsGate('ask');
     })();
     return () => {
       cancelled = true;
@@ -374,6 +386,7 @@ function Shell() {
   if (signedIn && contactsGate === 'ask') {
     return (
       <ContactsScreen
+        access={contactsState}
         onDone={() => setContactsGate('done')}
         onSkip={() => {
           void SecureStore.setItemAsync(CONTACTS_SKIPPED, '1');
