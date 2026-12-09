@@ -57,10 +57,10 @@ router.get("/api/app/connect-targets", async (req, res) => {
   try {
     const connect = await createConnectCode({ phone: user });
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ...connectTargets(connect.code), code: connect.code });
+    res.json({ ...(await connectTargets(connect.code, user)), code: connect.code });
   } catch (err) {
     logger.error({ err }, "GET /api/app/connect-targets");
-    res.json(connectTargets());
+    res.json(await connectTargets(null, user));
   }
 });
 

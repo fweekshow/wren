@@ -1,4 +1,5 @@
 import { createClient } from "@photon-ai/whatsapp-business";
+import { sendCloudText } from "@/whatsapp/cloudApi.js";
 
 import { config } from "@/config/config.js";
 import { logger } from "@/utils/logger.js";
@@ -35,11 +36,6 @@ export async function sendWhatsappNotice(args: {
   if (!config.whatsapp.accessToken || !config.whatsapp.phoneNumberId) {
     throw new Error("WhatsApp is not configured.");
   }
-  const client = createClient({
-    accessToken: config.whatsapp.accessToken,
-    phoneNumberId: config.whatsapp.phoneNumberId,
-    appSecret: config.whatsapp.appSecret,
-  });
   const channel = await outboundChannel(args.phone);
   // WhatsApp policy: a business may only message people who opted in to it.
   // "template" means this person never texted Wren or connected a chat, so
@@ -48,6 +44,15 @@ export async function sendWhatsappNotice(args: {
     logger.info({ phone: args.phone }, "[wren] recipient not opted in; leaving it to the sender");
     return;
   }
+  if (config.whatsapp.transport === "meta") {
+    await sendCloudText({ to: args.phone, text: args.message });
+    return;
+  }
+  const client = createClient({
+    accessToken: config.whatsapp.accessToken,
+    phoneNumberId: config.whatsapp.phoneNumberId,
+    appSecret: config.whatsapp.appSecret,
+  });
   await client.messages.send({
     to: args.phone.replace(/^\+/, ""),
     text: { body: args.message, previewUrl: args.message.includes("https://") },

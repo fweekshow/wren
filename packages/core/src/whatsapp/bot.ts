@@ -22,18 +22,23 @@ import { EscrowRefundPoller } from "@/wallet/escrowRefundPoller.js";
 import { OfframpStatusPoller, offrampDelivery } from "@/wallet/offrampPoller.js";
 
 import { WhatsappCursorAdapter } from "./cursor.adapter.js";
+import { markCloudRead, sendCloudText, WhatsappCloudError } from "./cloudApi.js";
+import { sendTwilioText } from "./twilio.js";
+import { setCloudEventSink } from "./webhook.route.js";
 import { normalizeWhatsappInbound, type WhatsappInboundContent } from "./inbound.js";
 import { whatsappLiveness } from "./liveness.js";
 import { renderWhatsappOutbound } from "./outbound.js";
 import { canonicalizeSenderId } from "@/messaging/utils/senderId.utils.js";
+import { logger } from "@/utils/logger.js";
 
 const MESSAGE_TIMEOUT_MS = 90_000;
 const RECONNECT_DELAY_MS = 5_000;
 const FETCH_MISSED_LIMIT = 100;
 
+// Photon events carry a cursor; Meta webhook events don't.
 type WhatsappInboundEvent = {
   type: "message";
-  cursor: string;
+  cursor?: string;
   message: {
     id: string;
     from: string;
@@ -43,7 +48,7 @@ type WhatsappInboundEvent = {
 
 type WhatsappStatusEvent = {
   type: "status";
-  cursor: string;
+  cursor?: string;
   status: {
     id: string;
     status: string;
@@ -62,6 +67,7 @@ function errorMessage(error: unknown): string {
 }
 
 function isNonRetryableWhatsappError(error: unknown): boolean {
+  if (error instanceof WhatsappCloudError) return !error.retryable && error.status < 500;
   if (!(error instanceof WhatsAppError)) return false;
   return !error.retryable && (
     error.code === "invalidArgument" ||
@@ -77,19 +83,29 @@ function targetFromDmTarget(target: Record<string, unknown> | null, fallback: st
 }
 
 export async function startWhatsappBot(): Promise<void> {
-  if (!config.whatsapp.accessToken || !config.whatsapp.phoneNumberId || !config.whatsapp.appSecret) {
+  const transport = config.whatsapp.transport;
+  if (transport === "twilio") {
+    if (!config.twilio.accountSid || !config.twilio.authToken || !config.twilio.whatsappFrom) {
+      throw new Error(
+        "TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and WREN_WHATSAPP_NUMBER (or TWILIO_WHATSAPP_FROM) are required for WHATSAPP_TRANSPORT=twilio",
+      );
+    }
+  } else if (!config.whatsapp.accessToken || !config.whatsapp.phoneNumberId || !config.whatsapp.appSecret) {
     throw new Error(
       "WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_APP_SECRET are required in .env to run the WhatsApp bot",
     );
   }
 
-  const client = createClient({
-    accessToken: config.whatsapp.accessToken,
-    phoneNumberId: config.whatsapp.phoneNumberId,
-    appSecret: config.whatsapp.appSecret,
-    retry: true,
-    timeout: config.whatsapp.requestTimeoutMs,
-  });
+  const useWebhook = transport === "meta" || transport === "twilio";
+  const client = useWebhook
+    ? null
+    : createClient({
+        accessToken: config.whatsapp.accessToken,
+        phoneNumberId: config.whatsapp.phoneNumberId,
+        appSecret: config.whatsapp.appSecret,
+        retry: true,
+        timeout: config.whatsapp.requestTimeoutMs,
+      });
   await WhatsappCursorAdapter.createTable();
   const handler = createImessageHandler(
     undefined,
@@ -102,6 +118,14 @@ export async function startWhatsappBot(): Promise<void> {
 
   const sendText = async (to: string, text: string, replyTo?: string): Promise<void> => {
     if (!text.trim()) return;
+    if (transport === "twilio") {
+      await sendTwilioText({ to, text });
+      return;
+    }
+    if (!client) {
+      await sendCloudText({ to, text, replyTo });
+      return;
+    }
     await client.messages.send({
       to,
       ...(replyTo ? { replyTo } : {}),
@@ -119,38 +143,47 @@ export async function startWhatsappBot(): Promise<void> {
     }
   };
 
-  priceAlertDelivery.register("whatsapp", async (alert, message) => {
-    const target = parseDmTarget<{ to?: string }>(alert);
-    return deliverToUser(targetFromDmTarget(target, alert.user_key), message);
-  });
-  new PriceAlertPoller({}, "whatsapp").start();
+  // Background jobs message real people from the shared database. Local
+  // test runs set DISABLE_POLLERS=true so only the live service sends them.
+  const disablePollers =
+    process.env.DISABLE_POLLERS === "true" || process.env.DISABLE_POLLERS === "1";
+  if (disablePollers) {
+    logger.info("📴 [WhatsApp] pollers disabled (DISABLE_POLLERS=true)");
+  } else {
+    priceAlertDelivery.register("whatsapp", async (alert, message) => {
+      const target = parseDmTarget<{ to?: string }>(alert);
+      return deliverToUser(targetFromDmTarget(target, alert.user_key), message);
+    });
+    new PriceAlertPoller({}, "whatsapp").start();
 
-  portfolioReviewDelivery.register("whatsapp", async (subscription, message) => {
-    const target = parseReviewDmTarget<{ to?: string }>(subscription);
-    return deliverToUser(targetFromDmTarget(target, subscription.user_key), message);
-  });
-  new PortfolioReviewPoller("whatsapp").start();
-  new PortfolioReviewWorker("whatsapp").start();
+    portfolioReviewDelivery.register("whatsapp", async (subscription, message) => {
+      const target = parseReviewDmTarget<{ to?: string }>(subscription);
+      return deliverToUser(targetFromDmTarget(target, subscription.user_key), message);
+    });
+    new PortfolioReviewPoller("whatsapp").start();
+    new PortfolioReviewWorker("whatsapp").start();
 
-  new TxConfirmationPoller({
-    // Recipient escrow invites are owned by Photon/Spectrum so channel pollers
-    // cannot race and deliver the same phone notification over WhatsApp.
-    recipientNotificationsEnabled: true,
-    deliver: (row, message) => deliverToUser(row.sender_id, message),
-    deliverRecipient: (phone, message) => deliverToUser(phone, message),
-  }).start();
-  new EscrowReleasePoller({
-    deliver: (phone, message) => deliverToUser(phone, message),
-  }).start();
-  new EscrowRefundPoller({
-    deliver: (senderId, message) => deliverToUser(senderId, message),
-  }).start();
-  offrampDelivery.register("whatsapp", (session, message) =>
-    deliverToUser(session.userKey, message),
-  );
-  new OfframpStatusPoller("whatsapp").start();
+    new TxConfirmationPoller({
+      // Recipient escrow invites are owned by Photon/Spectrum so channel pollers
+      // cannot race and deliver the same phone notification over WhatsApp.
+      recipientNotificationsEnabled: true,
+      deliver: (row, message) => deliverToUser(row.sender_id, message),
+      deliverRecipient: (phone, message) => deliverToUser(phone, message),
+    }).start();
+    new EscrowReleasePoller({
+      deliver: (phone, message) => deliverToUser(phone, message),
+    }).start();
+    new EscrowRefundPoller({
+      deliver: (senderId, message) => deliverToUser(senderId, message),
+    }).start();
+    offrampDelivery.register("whatsapp", (session, message) =>
+      deliverToUser(session.userKey, message),
+    );
+    new OfframpStatusPoller("whatsapp").start();
+  }
 
-  const persistCursor = async (nextCursor: string): Promise<void> => {
+  const persistCursor = async (nextCursor: string | undefined): Promise<void> => {
+    if (!nextCursor) return;
     cursor = nextCursor;
     await WhatsappCursorAdapter.set(config.whatsapp.cursorKey, nextCursor);
   };
@@ -214,7 +247,13 @@ export async function startWhatsappBot(): Promise<void> {
               throw new Error(`WhatsApp message (${event.message.id}) timed out`);
             }),
           ]);
-          await client.messages.markRead(event.message.id).catch(() => {});
+          // Twilio has no read receipts for us to send.
+          if (transport !== "twilio") {
+            await (client
+              ? client.messages.markRead(event.message.id)
+              : markCloudRead(event.message.id)
+            ).catch(() => {});
+          }
           await persistCursor(event.cursor);
         } catch (error) {
           console.error("⚠️ [WhatsApp] message handling failed:", error);
@@ -230,9 +269,31 @@ export async function startWhatsappBot(): Promise<void> {
     await next;
   };
 
+  if (!client) {
+    // Meta and Twilio modes: events arrive on a webhook route instead of a stream.
+    setCloudEventSink((event) => handleEvent(event));
+    whatsappLiveness.markConnected();
+    logger.info(
+      transport === "twilio"
+        ? "💬 [WhatsApp] Twilio mode: listening on /twilio-webhook"
+        : "💬 [WhatsApp] Meta Cloud API mode: listening on /whatsapp-webhook",
+    );
+    // A SIGTERM handler replaces the default exit, so exit here like the
+    // Photon path does; otherwise redeploys hang until a force kill.
+    const stopMeta = () => {
+      setCloudEventSink(null);
+      whatsappLiveness.markDisconnected();
+      process.exit(0);
+    };
+    process.on("SIGINT", stopMeta);
+    process.on("SIGTERM", stopMeta);
+    return;
+  }
+  const photon = client;
+
   const replayMissed = async (): Promise<void> => {
     if (!cursor) return;
-    const { events } = await client.events.fetchMissed({
+    const { events } = await photon.events.fetchMissed({
       cursor,
       limit: FETCH_MISSED_LIMIT,
     });
@@ -246,7 +307,7 @@ export async function startWhatsappBot(): Promise<void> {
       try {
         await replayMissed();
         whatsappLiveness.markConnected();
-        for await (const event of client.events.subscribe({ cursor: cursor ?? undefined }) as AsyncIterable<WhatsappEvent>) {
+        for await (const event of photon.events.subscribe({ cursor: cursor ?? undefined }) as AsyncIterable<WhatsappEvent>) {
           await handleEvent(event);
         }
       } catch (error) {
@@ -261,7 +322,7 @@ export async function startWhatsappBot(): Promise<void> {
   const stop = () => {
     shuttingDown = true;
     whatsappLiveness.markDisconnected();
-    Promise.resolve(client.close())
+    Promise.resolve(photon.close())
       .catch(() => {})
       .finally(() => process.exit(0));
   };

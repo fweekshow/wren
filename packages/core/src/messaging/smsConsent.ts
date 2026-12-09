@@ -20,11 +20,8 @@ export const SMS_STOP = "Basemate: You are unsubscribed. No further messages wil
 export const SMS_HELP =
   "Basemate: For help, email support@basemate.app or visit https://basemate.app/messaging. Reply STOP to unsubscribe.";
 
-/** Number the CONFIRM keyword is handled on (Spectrum line, SMS when it is not iMessage). */
-export const SMS_OPT_IN_NUMBER_DISPLAY = "+1 (628) 316-5638";
-
-export const SMS_OPT_IN_ASK =
-  `They won't get a text until they text CONFIRM to ${SMS_OPT_IN_NUMBER_DISPLAY} and reply Y.`;
+/** Each person has their own Wren number on Photon's shared pool, so there's no single number to name. */
+export const SMS_OPT_IN_ASK = "They won't get a text until they turn on Wren in the app.";
 
 export type SmsKeyword = "confirm" | "yes" | "stop" | "help" | "other";
 

@@ -53,13 +53,15 @@ import { ensurePortfolioSnapshotColumns } from "@/portfolio/snapshot.js";
 import { ensurePendingPayDeliveryColumns } from "@/wallet/pendingPay.schema.js";
 import { ensurePhoneEscrowClaimExpiryColumns } from "@/wallet/phoneEscrow.schema.js";
 import { startWhatsappBot } from "@/whatsapp/bot.js";
+import { buildTwilioWebhookRoute, buildWhatsappWebhookRoute } from "@/whatsapp/webhook.route.js";
 import { WhatsappCursorAdapter } from "@/whatsapp/cursor.adapter.js";
 import { whatsappLiveness } from "@/whatsapp/liveness.js";
 import { deleteWebhook } from "@/telegram/api.js";
 const disableImessage = process.env.DISABLE_IMESSAGE === "true";
+const whatsappViaTwilio = process.env.WHATSAPP_TRANSPORT?.trim().toLowerCase() === "twilio";
 const disableWhatsapp =
   process.env.DISABLE_WHATSAPP === "true" ||
-  !process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  (whatsappViaTwilio ? !process.env.TWILIO_AUTH_TOKEN?.trim() : !process.env.WHATSAPP_ACCESS_TOKEN?.trim());
 
 export async function runChannelsApp(): Promise<void> {
   logger.info("🚀 Starting Basemate Channels (iMessage + WhatsApp)");
@@ -155,6 +157,17 @@ export async function runChannelsApp(): Promise<void> {
     bootError = err instanceof Error ? err.message : String(err);
     logger.error({ err }, "Channels database boot failed");
     throw err;
+  }
+
+  // ── WhatsApp Cloud API webhook (WHATSAPP_TRANSPORT=meta) — also before
+  // express.json(): Meta's signature covers the raw body bytes.
+  if (!disableWhatsapp && config.whatsapp.transport === "meta") {
+    app.use("/whatsapp-webhook", buildWhatsappWebhookRoute());
+    logger.info("[WhatsApp] Meta webhook mounted at /whatsapp-webhook");
+  }
+  if (!disableWhatsapp && config.whatsapp.transport === "twilio") {
+    app.use("/twilio-webhook", buildTwilioWebhookRoute());
+    logger.info("[WhatsApp] Twilio webhook mounted at /twilio-webhook");
   }
 
   // ── iMessage webhook — MUST be mounted before express.json() ────────────────
