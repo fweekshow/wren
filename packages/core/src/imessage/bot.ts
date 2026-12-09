@@ -6,7 +6,7 @@ import { config } from "@/config/config.js";
 import { db } from "@/discovery/db.js";
 import { deliverDeferredRecipientClaim } from "@/messaging/deferredRecipientClaim.js";
 import { createWrenHandler } from "@/messaging/handler.js";
-import { isSpectrumSmsDm } from "@/messaging/smsConsent.js";
+import { isImessagePlatform, isSpectrumSmsDm } from "@/messaging/smsConsent.js";
 import {
   applySmsConsentInbound,
   spectrumOutboundDecision,
@@ -200,7 +200,7 @@ export async function startImessageBot(): Promise<void> {
     void (async () => {
       try {
         for await (const [space, message] of app.messages) {
-          if (message.platform !== "iMessage" || message.direction !== "inbound") continue;
+          if (!isImessagePlatform(message.platform) || message.direction !== "inbound") continue;
 
           const spaceId = message.space?.id ?? space.id;
           const spaceType = normalizeSpaceType(
@@ -741,7 +741,7 @@ export async function startImessageBot(): Promise<void> {
         await WebhookDeliveryAdapter.markDone(row.id);
         return;
       }
-      if (message.platform === "iMessage") {
+      if (isImessagePlatform(message.platform)) {
         void acknowledgeInboundMessage(originSpace, message.id, outboundCall);
       }
       // Narrow to the contact arm — Extract<> is needed because the fallback
@@ -766,7 +766,7 @@ export async function startImessageBot(): Promise<void> {
       }
       // Attachments, voice memos, reactions, etc. — acknowledge and drop.
       // The handler only processes text and contacts.
-      if (!isGroup && message.platform === "iMessage") {
+      if (!isGroup && isImessagePlatform(message.platform)) {
         void acknowledgeInboundMessage(originSpace, message.id, outboundCall);
       }
       await WebhookDeliveryAdapter.markDone(row.id);
@@ -796,7 +796,7 @@ export async function startImessageBot(): Promise<void> {
       }
     }
 
-    if (message.platform === "iMessage") {
+    if (isImessagePlatform(message.platform)) {
       void acknowledgeInboundMessage(originSpace, message.id, outboundCall);
     }
     logger.info(`📥 [iMessage] ${senderId}: ${text}`);

@@ -42,8 +42,13 @@ export interface SmsConsentStore {
 }
 
 /** Spectrum SMS DM: not a group, and not an iMessage platform delivery. */
+/** Photon's SDK says "iMessage"; its normalized webhooks say "imessage". */
+export function isImessagePlatform(platform: string | undefined): boolean {
+  return (platform ?? "").toLowerCase() === "imessage";
+}
+
 export function isSpectrumSmsDm(isGroup: boolean, platform: string): boolean {
-  return !isGroup && platform !== "iMessage";
+  return !isGroup && !isImessagePlatform(platform);
 }
 
 export function classifySmsKeyword(text: string): SmsKeyword {

@@ -39,6 +39,11 @@ describe("isSpectrumSmsDm", () => {
     expect(isSpectrumSmsDm(true, "SMS")).toBe(false);
     expect(isSpectrumSmsDm(true, "iMessage")).toBe(false);
   });
+
+  it("reads Photon's lowercase webhook platform as iMessage", () => {
+    expect(isSpectrumSmsDm(false, "imessage")).toBe(false);
+    expect(isSpectrumSmsDm(false, "sms")).toBe(true);
+  });
 });
 
 describe("classifySmsKeyword", () => {
