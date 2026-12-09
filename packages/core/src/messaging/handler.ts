@@ -3,9 +3,24 @@
  * wrenChat.ts; there is no assistant behind this. The Basemate handler that
  * used to live here is kept in git at the `basemate-archive` tag.
  */
-import { singleBubbleTextOutbound } from "@/imessage/outbound.js";
-import type { ImessageHandler } from "@/messaging/handler.types.js";
+import { singleBubbleTextOutbound, type ImessageOutbound } from "@/imessage/outbound.js";
 import { wrenReply } from "@/messaging/wrenChat.js";
+
+export interface ImessageInboundParams {
+  senderId: string;
+  conversationId: string;
+  dmConversationId?: string;
+  isGroup?: boolean;
+  deliveryPhone?: string;
+  groupParticipants?: unknown[];
+  text: string;
+}
+
+export interface ImessageHandler {
+  handleInboundText(params: ImessageInboundParams): Promise<ImessageOutbound[]>;
+  handleInboundContact(params: { senderId: string; name?: string; phone?: string }): Promise<string>;
+  hasPendingInteraction(params: { senderId: string; conversationId: string }): Promise<boolean>;
+}
 
 export function createWrenHandler(
   options: { platform?: "imessage" | "whatsapp" } = {},

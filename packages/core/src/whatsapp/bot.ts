@@ -5,21 +5,8 @@ import {
 
 import { config } from "@/config/config.js";
 import { createWrenHandler } from "@/messaging/handler.js";
-import {
-  portfolioReviewDelivery,
-  PortfolioReviewPoller,
-  PortfolioReviewWorker,
-  parseReviewDmTarget,
-} from "@/portfolio-reviews/index.js";
-import {
-  parseDmTarget,
-  priceAlertDelivery,
-  PriceAlertPoller,
-} from "@/price-alerts/index.js";
-import { TxConfirmationPoller } from "@/tx-confirmations/poller.js";
 import { EscrowReleasePoller } from "@/wallet/escrowReleasePoller.js";
 import { EscrowRefundPoller } from "@/wallet/escrowRefundPoller.js";
-import { OfframpStatusPoller, offrampDelivery } from "@/wallet/offrampPoller.js";
 
 import { WhatsappCursorAdapter } from "./cursor.adapter.js";
 import { markCloudRead, sendCloudText, WhatsappCloudError } from "./cloudApi.js";
@@ -75,11 +62,6 @@ function isNonRetryableWhatsappError(error: unknown): boolean {
     error.code === "unauthenticated" ||
     error.code === "unauthorized"
   );
-}
-
-function targetFromDmTarget(target: Record<string, unknown> | null, fallback: string): string {
-  const to = target?.to;
-  return typeof to === "string" && to.trim() ? to : fallback;
 }
 
 export async function startWhatsappBot(): Promise<void> {
@@ -146,36 +128,12 @@ export async function startWhatsappBot(): Promise<void> {
   if (disablePollers) {
     logger.info("📴 [WhatsApp] pollers disabled (DISABLE_POLLERS=true)");
   } else {
-    priceAlertDelivery.register("whatsapp", async (alert, message) => {
-      const target = parseDmTarget<{ to?: string }>(alert);
-      return deliverToUser(targetFromDmTarget(target, alert.user_key), message);
-    });
-    new PriceAlertPoller({}, "whatsapp").start();
-
-    portfolioReviewDelivery.register("whatsapp", async (subscription, message) => {
-      const target = parseReviewDmTarget<{ to?: string }>(subscription);
-      return deliverToUser(targetFromDmTarget(target, subscription.user_key), message);
-    });
-    new PortfolioReviewPoller("whatsapp").start();
-    new PortfolioReviewWorker("whatsapp").start();
-
-    new TxConfirmationPoller({
-      // Recipient escrow invites are owned by Photon/Spectrum so channel pollers
-      // cannot race and deliver the same phone notification over WhatsApp.
-      recipientNotificationsEnabled: true,
-      deliver: (row, message) => deliverToUser(row.sender_id, message),
-      deliverRecipient: (phone, message) => deliverToUser(phone, message),
-    }).start();
     new EscrowReleasePoller({
       deliver: (phone, message) => deliverToUser(phone, message),
     }).start();
     new EscrowRefundPoller({
       deliver: (senderId, message) => deliverToUser(senderId, message),
     }).start();
-    offrampDelivery.register("whatsapp", (session, message) =>
-      deliverToUser(session.userKey, message),
-    );
-    new OfframpStatusPoller("whatsapp").start();
   }
 
   const persistCursor = async (nextCursor: string | undefined): Promise<void> => {

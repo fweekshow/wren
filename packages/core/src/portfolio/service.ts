@@ -1,12 +1,9 @@
 import { createPublicClient, formatUnits, http, type Address } from "viem";
 import { base } from "viem/chains";
 
-import { resolveAllWalletsForUser } from "@/account-linking/index.js";
-import { fetchDexScreenerPriceUsd } from "@/price-alerts/providers/dexscreener.js";
-import { fetchWalletHoldings } from "@/copy-trading/portfolio/balances.js";
-import { UserAdapter } from "@/discovery/adapters/user.adapter.js";
+import { fetchDexScreenerPriceUsd } from "@/portfolio/prices/dexscreener.js";
+import { fetchWalletHoldings } from "@/portfolio/walletHoldings.js";
 import { WalletAdapter } from "@/discovery/adapters/wallet.adapter.js";
-import { resolveBasemateServerWallet } from "@/discovery/strategy/wallet.js";
 import {
   getPortfolioSnapshot,
   savePortfolioSnapshot,
@@ -167,54 +164,6 @@ interface MorphoUserPosition {
 function numberOrNull(value: unknown): number | null {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
-}
-
-function positiveNumber(value: unknown): number | null {
-  const n = numberOrNull(value);
-  return n != null && n > 0 ? n : null;
-}
-
-function tradeUsdValue(trade: { sizeUsd?: unknown; collateral?: unknown }): number {
-  return positiveNumber(trade.sizeUsd) ?? positiveNumber(trade.collateral) ?? 0;
-}
-
-function mapAvantisTrade(
-  walletAddress: string,
-  trade: {
-    pair?: string | null;
-    side?: "long" | "short" | null;
-    leverage?: number | null;
-    collateral?: unknown;
-    sizeUsd?: unknown;
-    pnlUsd?: unknown;
-    takeProfit?: string | null;
-    stopLoss?: string | null;
-    openPrice?: string | null;
-    limitPrice?: string | null;
-    pairIndex?: number;
-    tradeIndex?: number;
-  },
-  kind: PortfolioPerpPosition["kind"],
-): PortfolioPerpPosition {
-  const id = `${walletAddress}:${kind}:${trade.pairIndex}:${trade.tradeIndex}`;
-  return {
-    id,
-    walletAddress,
-    kind,
-    pair: trade.pair,
-    side: trade.side ?? null,
-    leverage: trade.leverage ?? null,
-    collateralUsd: numberOrNull(trade.collateral),
-    sizeUsd: numberOrNull(trade.sizeUsd),
-    valueUsd: tradeUsdValue(trade),
-    pnlUsd: numberOrNull(trade.pnlUsd),
-    takeProfit: trade.takeProfit ?? null,
-    stopLoss: trade.stopLoss ?? null,
-    openPrice: trade.openPrice ?? null,
-    limitPrice: trade.limitPrice ?? null,
-    pairIndex: Number.isFinite(trade.pairIndex) ? trade.pairIndex : null,
-    tradeIndex: Number.isFinite(trade.tradeIndex) ? trade.tradeIndex : null,
-  };
 }
 
 async function fetchCoins(
@@ -866,47 +815,11 @@ export async function buildImessagePortfolio(
   });
 }
 
-/** XMTP / Base App portfolio — inbox id + linked wallets + Basemate perp wallet. */
-export async function buildXmtpPortfolio(
-  inboxId: string,
-  primaryWallet?: string | null,
-): Promise<ImessagePortfolioPayload | null> {
-  const selfWallet =
-    (primaryWallet && primaryWallet !== ZERO_ADDRESS ? primaryWallet.toLowerCase() : null) ??
-    (await UserAdapter.getWalletAddress(inboxId));
-  if (!selfWallet) return null;
-
-  const wallets = new Set(await resolveAllWalletsForUser("xmtp", inboxId, selfWallet));
-  const walletLabels = new Map<string, string>();
-  walletLabels.set(selfWallet, "Main wallet");
-
-  const serverWallet = await resolveBasemateServerWallet("xmtp", inboxId).catch(() => null);
-  if (serverWallet?.walletAddress) {
-    const perp = serverWallet.walletAddress.toLowerCase();
-    wallets.add(perp);
-    walletLabels.set(perp, "Perp wallet");
-  }
-
-  const walletList = [...wallets];
-  for (const walletAddress of walletList) {
-    if (!walletLabels.has(walletAddress)) walletLabels.set(walletAddress, "Linked wallet");
-  }
-
-  return assemblePortfolioPayload({
-    userId: inboxId,
-    serverWallet: serverWallet?.walletAddress ?? selfWallet,
-    walletList,
-    walletLabels,
-  });
-}
-
-/** Resolve portfolio for API / signed links — iMessage sender id or XMTP inbox id. */
+/** Resolve portfolio for API / signed links by sender id. */
 export async function buildPortfolioForUser(
   userId: string,
 ): Promise<ImessagePortfolioPayload | null> {
-  const imessage = await buildImessagePortfolio(userId);
-  if (imessage) return imessage;
-  return buildXmtpPortfolio(userId);
+  return buildImessagePortfolio(userId);
 }
 
 /**
@@ -936,7 +849,6 @@ function pinBasemate(payload: ImessagePortfolioPayload, embeddedAddress: string)
   });
   return payload;
 }
-
 
 async function refreshDashboardPortfolio(
   senderId: string,
