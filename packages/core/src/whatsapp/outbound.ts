@@ -24,6 +24,10 @@ export function renderWhatsappOutbound(chunk: ImessageOutbound): WhatsappOutboun
     const text = chunk.text.trim();
     return text ? [{ text }] : [];
   }
+  if (chunk.kind === "single_bubble_text") {
+    const text = chunk.text.trim();
+    return text ? [{ text, previewUrl: text.includes("https://") }] : [];
+  }
   if (chunk.kind === "transaction_miniapp") {
     return [{ text: transactionFallbackText(chunk), previewUrl: true }];
   }

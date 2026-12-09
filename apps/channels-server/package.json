@@ -6,7 +6,6 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "bun --watch src/index.ts",
-    "repl": "bun src/imessage-repl.ts",
     "start": "node --import tsx --dns-result-order=ipv4first src/index.ts",
     "typecheck": "tsc --noEmit",
     "build": "echo 'basemate-channels runs on bun locally, Node 22 in prod'",

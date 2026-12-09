@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { color, font, layout, spacing, type } from '../theme';
+import { formatPhone } from '../format';
 import { Button } from '../components/Button';
 import { BubbleCard } from '../components/BubbleCard';
 import { ChannelTile } from '../components/ChannelTile';
@@ -198,7 +199,13 @@ export function ConnectScreen(props: Props) {
       ? props.mode === 'settings'
         ? copy.connectOnTapOff
         : copy.connectOn
-      : `Opens ${APP_NAME[ch]}. ${copy.connectOpens}`;
+      : ch === 'imessage' && targets?.imessage.number
+        ? `Your Wren number is ${formatPhone(targets.imessage.number)}. Opens ${APP_NAME[ch]}. ${copy.connectOpens}`
+        : `Opens ${APP_NAME[ch]}. ${copy.connectOpens}`;
+  // With no number to text (and not already on), there's nothing to tap.
+  const shown = (['imessage', 'whatsapp'] as Channel[]).filter(
+    (ch) => isOn(ch) || !targets || !!targets[ch]?.number,
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -207,7 +214,7 @@ export function ConnectScreen(props: Props) {
         <Text style={styles.headline}>{headline}</Text>
         <Text style={styles.sub}>{sub}</Text>
         <View style={styles.tiles}>
-          {(['imessage', 'whatsapp'] as Channel[]).map((ch) => (
+          {shown.map((ch) => (
             <ChannelTile key={ch} name={CHANNEL_NAME[ch]} sub={tileSub(ch)} on={isOn(ch)} onPress={() => tapTile(ch)} />
           ))}
         </View>

@@ -3,11 +3,9 @@ import { reaction, resolveContents, Spectrum, typing } from "spectrum-ts";
 import { imessage } from "spectrum-ts/providers/imessage";
 
 import { config } from "@/config/config.js";
-import { DiscoveryAI } from "@/discovery/ai.js";
 import { db } from "@/discovery/db.js";
 import { deliverDeferredRecipientClaim } from "@/messaging/deferredRecipientClaim.js";
-import { createImessageHandler } from "@/messaging/handler.js";
-import type { CreateMessagingHandlerOptions } from "@/messaging/handler.types.js";
+import { createWrenHandler } from "@/messaging/handler.js";
 import { isSpectrumSmsDm } from "@/messaging/smsConsent.js";
 import {
   applySmsConsentInbound,
@@ -15,28 +13,15 @@ import {
   type SpectrumOutboundPurpose,
 } from "@/messaging/smsConsentGate.js";
 import { canonicalizeSenderId } from "@/messaging/utils/senderId.utils.js";
-import {
-  portfolioReviewDelivery,
-  PortfolioReviewPoller,
-  PortfolioReviewWorker,
-} from "@/portfolio-reviews/index.js";
-import { priceAlertDelivery, PriceAlertPoller } from "@/price-alerts/index.js";
-import { TxConfirmationPoller } from "@/tx-confirmations/poller.js";
 import { logger } from "@/utils/logger.js";
 import { EscrowReleasePoller } from "@/wallet/escrowReleasePoller.js";
 import { EscrowRefundPoller } from "@/wallet/escrowRefundPoller.js";
-import { WalletWelcomePoller } from "@/wallet/walletWelcomePoller.js";
 import { registerFundingConfirmSender } from "@/wallet/fundingNotify.js";
-import { registerWalletConnectNotifySender } from "@/wallet/walletConnectNotify.js";
-import { offrampDelivery, OfframpStatusPoller } from "@/wallet/offrampPoller.js";
-import type { PendingPayRow } from "@/wallet/pendingPay.js";
-import { PendingPayConfirmationPoller } from "@/wallet/pendingPayConfirmationPoller.js";
 import { FlashFillPoller } from "@/discovery/flash/fillPoller.js";
 
 import { waitForImessageGrpc } from "./grpcReady.js";
 import { isNonRetryableSendError, isTransientOutboundError } from "./outboundErrors.js";
 import { acknowledgeInboundMessage } from "./acknowledgement.js";
-import { applyImessageChatBackground } from "./chatBackgrounds.js";
 import {
   isImessageMentioned,
   isReplyToOwnImessage,
@@ -44,16 +29,9 @@ import {
 } from "./groupEngagement.js";
 import { resolveLiveGroupParticipants } from "./groupParticipants.js";
 import { imessageLiveness } from "./liveness.js";
-import {
-  confettiTextOutbound,
-  sendImessageOutbound,
-  singleBubbleTextOutbound,
-  stripMarkdown,
-  type ImessageOutbound,
-} from "./outbound.js";
+import { sendImessageOutbound, singleBubbleTextOutbound } from "./outbound.js";
 import { WebhookDeliveryAdapter } from "./webhook.adapter.js";
 import type { SpectrumWebhookContent, SpectrumWebhookPayload } from "./webhook.js";
-import { maybeHandleSwearJar, SWEAR_JAR_ENABLED, type SwearJarSpace } from "@/swear-jar/index.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -189,9 +167,7 @@ function normalizeSpaceType(value: unknown): "dm" | "group" | undefined {
  * only for outbound — Spectrum Cloud handles the inbound stream and pushes
  * events to the HTTP webhook endpoint.
  */
-export async function startImessageBot(
-  handlerOptions: CreateMessagingHandlerOptions = {},
-): Promise<void> {
+export async function startImessageBot(): Promise<void> {
   if (!config.spectrum.projectId || !config.spectrum.projectSecret) {
     throw new Error(
       "PHOTON_PROJECT_ID and PHOTON_PROJECT_SECRET are required in .env to run the iMessage bot",
@@ -660,20 +636,6 @@ export async function startImessageBot(
   // ── Proactive sends ────────────────────────────────────────────────────────
 
   /**
-   * Open (or reuse) a DM and send a post-trade notification.
-   * Fire-and-forget — the caller must `.catch()`.
-   */
-  async function notifyRecipient(phone: string, message: string): Promise<void> {
-    if (!isLikelyHandle(phone)) throw new Error(`refusing to notify invalid recipient: ${phone}`);
-    const space = await openDm(phone);
-    await sendImessageOutbound(
-      (content) => sendToSpace(space, content, () => openDm(phone)),
-      confettiTextOutbound(message),
-    );
-    logger.info(`📨 [iMessage] proactive recipient message handed to Spectrum for ${phone}`);
-  }
-
-  /**
    * Deliver a proactive (poller-driven) message to a user by their phone.
    * Re-opens the DM via the live transport — never a cached chatGuid lookup,
    * which can collide across users on a shared line.
@@ -709,33 +671,6 @@ export async function startImessageBot(
     }
   }
 
-  async function deliverPendingPay(row: PendingPayRow, content: string): Promise<boolean> {
-    if (!row.isGroup || !row.conversationId) {
-      return deliverToUserPhone(row.senderId, content, "payment_or_stock");
-    }
-    try {
-      let space = await openSpaceById(row.conversationId, {
-        type: "group",
-        phone: row.deliveryPhone ?? undefined,
-      });
-      await sendImessageOutbound(
-        (outboundContent) => sendToSpace(space, outboundContent, async () => {
-          space = await openSpaceById(row.conversationId!, {
-            type: "group",
-            phone: row.deliveryPhone ?? undefined,
-          });
-          return space;
-        }),
-        content,
-      );
-      return true;
-    } catch (err) {
-      console.error("⚠️ [iMessage] pending-pay group delivery failed:", err);
-      await dropConnection().catch(() => {});
-      return false;
-    }
-  }
-
   // ── Webhook processor ──────────────────────────────────────────────────────
   //
   // Polls imessage_webhook_deliveries for pending rows, dispatches each through
@@ -744,20 +679,8 @@ export async function startImessageBot(
   // Per-conversation serialisation is preserved via a spaceChains Map keyed on
   // space.id — exactly as in the previous stream-based architecture.
 
-  const ai = new DiscoveryAI();
-  const handler = createImessageHandler(ai, undefined, {
-    ...handlerOptions,
-    onProductModeDetected: (args) => {
-      void Promise.resolve(handlerOptions.onProductModeDetected?.(args)).catch((err) =>
-        console.warn("⚠️ [iMessage] product mode hook failed:", err),
-      );
-      if (args.conversationId !== args.senderId) return;
-      void applyImessageChatBackground({
-        senderId: args.senderId,
-        mode: args.mode,
-      });
-    },
-  });
+  const handler = createWrenHandler({ platform: "imessage" });
+
   async function processDelivery(
     row: Awaited<ReturnType<typeof WebhookDeliveryAdapter.claimPending>>[number],
   ): Promise<void> {
@@ -854,42 +777,6 @@ export async function startImessageBot(
     if (!text) {
       await WebhookDeliveryAdapter.markDone(row.id);
       return;
-    }
-
-    // Alexander swear jar — opt-in early return before the group mention gate.
-    if (SWEAR_JAR_ENABLED && isGroup) {
-      const lowLevel = lowLevelClientForDelivery(payload);
-      const rosterClient = lowLevel?.chats
-        ? { chats: lowLevel.chats, messages: lowLevel.messages }
-        : undefined;
-      const groupParticipants = await resolveLiveGroupParticipants({
-        client: rosterClient,
-        spaceId: conversationId,
-        senderId,
-        messageId: message.id,
-        seed: payload.space.participants,
-      });
-      try {
-        const handled = await maybeHandleSwearJar({
-          isGroup: true,
-          conversationId,
-          senderId,
-          messageId: message.id,
-          text,
-          space: originSpace as SwearJarSpace,
-          send: sendToReplySpace,
-          participants: groupParticipants,
-        });
-        if (handled) {
-          await WebhookDeliveryAdapter.markDone(row.id);
-          return;
-        }
-      } catch (err) {
-        logger.warn(
-          { err, conversationId, senderId },
-          "[iMessage] swear-jar handler failed; falling through",
-        );
-      }
     }
 
     if (isGroup) {
@@ -1012,24 +899,6 @@ export async function startImessageBot(
 
   if (!DISABLE_POLLERS) {
     // Proactive deliveries use the live outbound transport.
-    priceAlertDelivery.register("imessage", async (alert, message) =>
-      deliverToUserPhone(alert.user_key, message),
-    );
-    new PriceAlertPoller({}, "imessage").start();
-
-    new TxConfirmationPoller({
-      deliver: (row, message) => deliverToUserPhone(row.sender_id, message, "payment_or_stock"),
-      deliverRecipient: async (phone, message) => {
-        await notifyRecipient(phone, message);
-        return true;
-      },
-    }).start();
-
-    // Confirm transactions signed on the self-hosted Basemate Pay page.
-    new PendingPayConfirmationPoller({
-      deliver: deliverPendingPay,
-      deliverDm: (phone, message) => deliverToUserPhone(phone, message, "payment_or_stock"),
-    }).start();
 
     // Write Flash fills into the app Activity feed (tx_confirmations).
     new FlashFillPoller().start();
@@ -1044,27 +913,13 @@ export async function startImessageBot(
     new EscrowRefundPoller({
       deliver: (senderId, message) => deliverToUserPhone(senderId, message, "payment_or_stock"),
     }).start();
-    // Proactive first-run welcome DM once a user finishes web signup.
-    new WalletWelcomePoller({
-      deliver: (phone, message) => deliverToUserPhone(phone, message),
-    }).start();
-    offrampDelivery.register("imessage", (session, message) =>
-      deliverToUserPhone(session.userKey, message),
-    );
-    new OfframpStatusPoller("imessage").start();
 
     // Confirm onramp deposits in chat: the dashboard's Apple Pay success calls
     // /api/app/record-funding, which hands the confirmation DM back to here.
     registerFundingConfirmSender((phone, message) =>
       deliverToUserPhone(phone, message, "payment_or_stock"),
     );
-    registerWalletConnectNotifySender((phone, message) => deliverToUserPhone(phone, message));
 
-    portfolioReviewDelivery.register("imessage", async (subscription, message) =>
-      deliverToUserPhone(subscription.user_key, stripMarkdown(message)),
-    );
-    new PortfolioReviewPoller("imessage").start();
-    new PortfolioReviewWorker("imessage").start();
   } else {
     logger.info("📴 [iMessage] pollers disabled (DISABLE_POLLERS=true) — handled by poller worker");
   }
@@ -1300,8 +1155,7 @@ export async function startImessageBot(
 
 /**
  * Standalone poller worker — establishes its own Spectrum outbound connection
- * and runs the proactive-delivery pollers (PriceAlert, TxConfirmation,
- * EscrowRelease, OfframpStatus, PortfolioReview).
+ * and runs the proactive-delivery pollers (EscrowRelease, EscrowRefund, FlashFill).
  *
  * Deploy as a single-instance Railway service.  Set `DISABLE_POLLERS=true` on
  * the main bot so horizontally-scaled replicas do not each run their own copy.
@@ -1400,37 +1254,6 @@ export async function startImessagePollerWorker(): Promise<void> {
     }
   }
 
-  async function deliverPendingPayWorker(row: PendingPayRow, content: string): Promise<boolean> {
-    if (!row.isGroup || !row.conversationId) {
-      return deliverToPhone(row.senderId, content, "payment_or_stock");
-    }
-    try {
-      const imApi = await ensureWorkerConnected();
-
-      const spaceApi = (imApi as any).space;
-      if (typeof spaceApi?.get !== "function") {
-        throw new Error("Spectrum space.get is unavailable for group delivery");
-      }
-      const space = (await outboundCallWorker(
-        spaceApi.get(row.conversationId),
-        `Spectrum group open (poller worker, ${row.conversationId})`,
-      )) as ImessageSpace;
-      await sendImessageOutbound(
-        (outboundContent) =>
-          outboundCallWorker(
-            space.send(outboundContent),
-            `send group (poller worker, ${row.conversationId})`,
-          ),
-        content,
-      );
-      return true;
-    } catch (err) {
-      console.error("⚠️ [iMessage poller worker] pending-pay group delivery failed:", err);
-      await dropWorkerConnection().catch(() => {});
-      return false;
-    }
-  }
-
   async function outboundCallWorker<T>(promise: Promise<T>, label: string): Promise<T> {
     try {
       return await withTimeout(promise, OUTBOUND_CALL_TIMEOUT_MS, label);
@@ -1445,28 +1268,10 @@ export async function startImessagePollerWorker(): Promise<void> {
 
   // ── Register deliveries and start pollers ───────────────────────────────
 
-  priceAlertDelivery.register("imessage", async (alert, message) =>
-    deliverToPhone(alert.user_key, message),
-  );
-  offrampDelivery.register("imessage", (session, message) =>
-    deliverToPhone(session.userKey, message),
-  );
-
   const useBullMq = Boolean(config.redisUrl);
 
   if (useBullMq) {
     // BullMQ mode — distributed locks prevent duplicate delivery across replicas.
-    await new PriceAlertPoller({}, "imessage").startBullMq();
-
-    await new TxConfirmationPoller({
-      deliver: (row, message) => deliverToPhone(row.sender_id, message, "payment_or_stock"),
-      deliverRecipient: (phone, message) => deliverToPhone(phone, message, "payment_or_stock"),
-    }).startBullMq();
-
-    await new PendingPayConfirmationPoller({
-      deliver: deliverPendingPayWorker,
-      deliverDm: (phone, message) => deliverToPhone(phone, message, "payment_or_stock"),
-    }).startBullMq();
 
     await new FlashFillPoller().startBullMq();
 
@@ -1476,31 +1281,10 @@ export async function startImessagePollerWorker(): Promise<void> {
     await new EscrowRefundPoller({
       deliver: (senderId, message) => deliverToPhone(senderId, message, "payment_or_stock"),
     }).startBullMq();
-    await new WalletWelcomePoller({
-      deliver: (phone, message) => deliverToPhone(phone, message),
-    }).startBullMq();
-    await new OfframpStatusPoller("imessage").startBullMq();
 
-    portfolioReviewDelivery.register("imessage", async (subscription, message) =>
-      deliverToPhone(subscription.user_key, stripMarkdown(message)),
-    );
-    await new PortfolioReviewPoller("imessage").startBullMq();
-    new PortfolioReviewWorker("imessage").start();
   } else {
     // Fallback: bare setInterval (dev / environments without Redis).
     logger.warn("⚠️ REDIS_URL not set — pollers running with setInterval (not distributed-safe)");
-
-    new PriceAlertPoller({}, "imessage").start();
-
-    new TxConfirmationPoller({
-      deliver: (row, message) => deliverToPhone(row.sender_id, message, "payment_or_stock"),
-      deliverRecipient: (phone, message) => deliverToPhone(phone, message, "payment_or_stock"),
-    }).start();
-
-    new PendingPayConfirmationPoller({
-      deliver: deliverPendingPayWorker,
-      deliverDm: (phone, message) => deliverToPhone(phone, message, "payment_or_stock"),
-    }).start();
 
     new FlashFillPoller().start();
 
@@ -1510,16 +1294,7 @@ export async function startImessagePollerWorker(): Promise<void> {
     new EscrowRefundPoller({
       deliver: (senderId, message) => deliverToPhone(senderId, message, "payment_or_stock"),
     }).start();
-    new WalletWelcomePoller({
-      deliver: (phone, message) => deliverToPhone(phone, message),
-    }).start();
-    new OfframpStatusPoller("imessage").start();
 
-    portfolioReviewDelivery.register("imessage", async (subscription, message) =>
-      deliverToPhone(subscription.user_key, stripMarkdown(message)),
-    );
-    new PortfolioReviewPoller("imessage").start();
-    new PortfolioReviewWorker("imessage").start();
   }
 
   logger.info("✅ [iMessage poller worker] all pollers started");

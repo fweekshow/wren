@@ -192,10 +192,8 @@ describe("applySmsConsent", () => {
 });
 
 describe("SMS_OPT_IN_ASK", () => {
-  it("tells the sender to have the contact text CONFIRM and reply Y", () => {
-    expect(SMS_OPT_IN_ASK).toBe(
-      "They won't get a text until they text CONFIRM to +1 (628) 316-5638 and reply Y.",
-    );
+  it("tells the sender the contact has to turn on Wren first, without naming a number", () => {
+    expect(SMS_OPT_IN_ASK).toBe("They won't get a text until they turn on Wren in the app.");
   });
 });
 

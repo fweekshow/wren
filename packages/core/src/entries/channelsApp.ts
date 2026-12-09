@@ -7,7 +7,7 @@
  *   - A single DB connection pool
  *   - A single Express HTTP server (webhooks on /imessage/*, health on /)
  *   - Shared adapter table setup (ContactsAdapter.migrateToRelations once)
- *   - A single poller worker (EscrowReleasePoller, EscrowRefundPoller, PortfolioReviewPoller)
+ *   - A single poller worker (EscrowReleasePoller, EscrowRefundPoller)
  *
  * Set DISABLE_WHATSAPP=true or DISABLE_IMESSAGE=true to run only one channel
  * (useful for staged rollouts or local debugging).
@@ -19,50 +19,39 @@ import express from "express";
 import { config } from "@/config/config.js";
 import { httpLogger, logger } from "@/utils/logger.js";
 
-import { AccountLinkAdapter } from "@/account-linking/index.js";
 import { mountFundSessionApi } from "@/api/fundSession.router.js";
 import { mountOnrampWebhookApi } from "@/api/onrampWebhook.router.js";
-import { mountOfframpApi } from "@/api/offramp.router.js";
-import { mountPortfolioApi } from "@/api/portfolio.router.js";
-import { mountPayConfirmApi } from "@/api/payConfirm.router.js";
 import { mountAppApi } from "@/api/app.router.js";
 import { mountWrenApi } from "@/api/wren.router.js";
 import { mountMuseApi } from "@/api/muse.router.js";
-import { mountWalletConnectApi } from "@/api/walletConnect.router.js";
 import { validateCdpOnrampConfig } from "@/wallet/onrampConfigCheck.js";
-import {
-  ConversationMemoryAdapter,
-  PortfolioReviewAdapter,
-  PriceAlertAdapter,
-  TxConfirmationAdapter,
-  UserMemoryAdapter,
-} from "@/discovery/adapters/index.js";
+import { TxConfirmationAdapter } from "@/discovery/adapters/txConfirmation.adapter.js";
 import { WalletAdapter } from "@/discovery/adapters/wallet.adapter.js";
 import { connectDb } from "@/discovery/db.js";
 import { ContactsAdapter } from "@/messaging/contacts.adapter.js";
 import { SenderIdMigration } from "@/messaging/senderId.migration.js";
 import { imessageLiveness } from "@/imessage/liveness.js";
 import { WebhookDeliveryAdapter } from "@/imessage/webhook.adapter.js";
-import { buildSpectrumWebhookRoute } from "@/entries/imessageApp.js";
+import { buildSpectrumWebhookRoute } from "@/imessage/webhook.route.js";
 import { startImessageBot, startImessagePollerWorker } from "@/imessage/bot.js";
 import { FundSessionAdapter } from "@/wallet/fundSession.js";
 import { OnrampUserDataAdapter } from "@/wallet/onrampUserData.js";
 import { PhoneEscrowAdapter, logPhoneEscrowOperatorSmartAccount } from "@/wallet/phoneEscrow.js";
-import { SWEAR_JAR_BRAIN, SWEAR_JAR_ENABLED } from "@/swear-jar/constants.js";
 import { ensurePortfolioSnapshotColumns } from "@/portfolio/snapshot.js";
 import { ensurePendingPayDeliveryColumns } from "@/wallet/pendingPay.schema.js";
 import { ensurePhoneEscrowClaimExpiryColumns } from "@/wallet/phoneEscrow.schema.js";
 import { startWhatsappBot } from "@/whatsapp/bot.js";
+import { buildTwilioWebhookRoute, buildWhatsappWebhookRoute } from "@/whatsapp/webhook.route.js";
 import { WhatsappCursorAdapter } from "@/whatsapp/cursor.adapter.js";
 import { whatsappLiveness } from "@/whatsapp/liveness.js";
-import { deleteWebhook } from "@/telegram/api.js";
 const disableImessage = process.env.DISABLE_IMESSAGE === "true";
+const whatsappViaTwilio = process.env.WHATSAPP_TRANSPORT?.trim().toLowerCase() === "twilio";
 const disableWhatsapp =
   process.env.DISABLE_WHATSAPP === "true" ||
-  !process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  (whatsappViaTwilio ? !process.env.TWILIO_AUTH_TOKEN?.trim() : !process.env.WHATSAPP_ACCESS_TOKEN?.trim());
 
 export async function runChannelsApp(): Promise<void> {
-  logger.info("🚀 Starting Basemate Channels (iMessage + WhatsApp)");
+  logger.info("🚀 Starting Wren channels (iMessage + WhatsApp)");
 
   type BootPhase = "starting" | "ready" | "failed";
   let boot: BootPhase = "starting";
@@ -112,13 +101,8 @@ export async function runChannelsApp(): Promise<void> {
     await SenderIdMigration.migrate();
 
     const tableSetups = [
-      () => ConversationMemoryAdapter.createTable(),
-      () => PortfolioReviewAdapter.createTable(),
-      () => PriceAlertAdapter.createTable(),
       () => TxConfirmationAdapter.createTable(),
-      () => UserMemoryAdapter.createTable(),
       () => WalletAdapter.createTable(),
-      () => AccountLinkAdapter.createTable(),
       () => FundSessionAdapter.createTable(),
       () => OnrampUserDataAdapter.createTable(),
       () => PhoneEscrowAdapter.createTable(),
@@ -142,19 +126,22 @@ export async function runChannelsApp(): Promise<void> {
         ? "✅ Definitive Flash ENABLED for market swaps"
         : "⚠️ FLASH_API_KEY unset — market swaps use legacy DEX",
     );
-    logger.info(
-      { swearJarEnabled: SWEAR_JAR_ENABLED, swearJarBrain: SWEAR_JAR_BRAIN },
-      SWEAR_JAR_ENABLED
-        ? SWEAR_JAR_BRAIN
-          ? "✅ Alexander swear jar ENABLED (hybrid brain)"
-          : "✅ Alexander swear jar ENABLED (regex only)"
-        : "Alexander swear jar off",
-    );
   } catch (err) {
     boot = "failed";
     bootError = err instanceof Error ? err.message : String(err);
     logger.error({ err }, "Channels database boot failed");
     throw err;
+  }
+
+  // ── WhatsApp Cloud API webhook (WHATSAPP_TRANSPORT=meta) — also before
+  // express.json(): Meta's signature covers the raw body bytes.
+  if (!disableWhatsapp && config.whatsapp.transport === "meta") {
+    app.use("/whatsapp-webhook", buildWhatsappWebhookRoute());
+    logger.info("[WhatsApp] Meta webhook mounted at /whatsapp-webhook");
+  }
+  if (!disableWhatsapp && config.whatsapp.transport === "twilio") {
+    app.use("/twilio-webhook", buildTwilioWebhookRoute());
+    logger.info("[WhatsApp] Twilio webhook mounted at /twilio-webhook");
   }
 
   // ── iMessage webhook — MUST be mounted before express.json() ────────────────
@@ -184,10 +171,6 @@ export async function runChannelsApp(): Promise<void> {
   app.use(express.json());
   mountFundSessionApi(app);
   mountOnrampWebhookApi(app);
-  mountOfframpApi(app);
-  mountPortfolioApi(app);
-  mountPayConfirmApi(app);
-  mountWalletConnectApi(app);
   mountAppApi(app);
   mountWrenApi(app);
   mountMuseApi(app);
@@ -212,11 +195,6 @@ export async function runChannelsApp(): Promise<void> {
   }
 
   await Promise.all(starts);
-
-  logger.info("⏭️ Telegram VibeTrading off — removing webhook");
-  await deleteWebhook().catch((err) =>
-    logger.warn(`[Telegram] deleteWebhook failed: ${(err as Error).message}`),
-  );
 
   // ── Poller worker (if no dedicated poller service) ──────────────────────────
   if (process.env.RUN_POLLERS === "true") {

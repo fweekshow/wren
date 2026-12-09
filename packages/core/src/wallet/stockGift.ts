@@ -578,7 +578,7 @@ async function fulfillStockGiftLocked(
     if (err instanceof EmbeddedWalletError && err.needsReauth) {
       void sendFundingConfirmDm(
         gift.senderId,
-        `your funds are in. reconnect your Basemate wallet on basemate.app, then reply "retry gift" to finish sending ${quote.plainName}.`,
+        `Your money is in. Open Wren and sign in again to finish sending ${quote.plainName}.`,
       );
       await StockGiftAdapter.releaseForRetry(giftId);
       return { ok: false, error: "needs reauth", needsReauth: true };
@@ -588,7 +588,7 @@ async function fulfillStockGiftLocked(
     if (released?.giftFailedAt) {
       void sendFundingConfirmDm(
         gift.senderId,
-        `couldn't send the ${quote.plainName} after a few tries. your money is still in your Basemate account. reply "retry gift" to try again.`,
+        `Couldn't send the ${quote.plainName} after a few tries. Your money is still in your Wren account. Try again in the app.`,
       );
     }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

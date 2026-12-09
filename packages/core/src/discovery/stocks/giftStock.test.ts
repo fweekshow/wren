@@ -28,7 +28,6 @@ vi.mock("@/discovery/doppler/stockRegistry.js", async (importOriginal) => {
   };
 });
 
-import { parseGiftStock } from "@/discovery/ai/intents.js";
 import {
   giftChargeUsd,
   giftOnrampUsd,
@@ -153,83 +152,6 @@ describe("quoteStockGift", () => {
     expect(q.ok).toBe(false);
   });
 });
-
-describe("parseGiftStock", () => {
-  it("parses send mom 1 Apple stock", () => {
-    expect(parseGiftStock("send mom 1 Apple stock")).toEqual({
-      to: "mom",
-      stock: "Apple",
-      amount: "1",
-      isUsd: false,
-    });
-  });
-
-  it("parses gift dad $25 of NVDA", () => {
-    expect(parseGiftStock("gift dad $25 of NVDA")).toEqual({
-      to: "dad",
-      stock: "NVDA",
-      amount: "25",
-      isUsd: true,
-    });
-  });
-
-  it("parses send $10 of Apple to mom", () => {
-    expect(parseGiftStock("send $10 of Apple to mom")).toEqual({
-      to: "mom",
-      stock: "Apple",
-      amount: "10",
-      isUsd: true,
-    });
-  });
-
-  it("parses multi-word contact before $-amount (Leo Gonzalez)", () => {
-    expect(parseGiftStock("Send Leo Gonzalez $2 of Apple stock")).toEqual({
-      to: "Leo Gonzalez",
-      stock: "Apple",
-      amount: "2",
-      isUsd: true,
-    });
-  });
-
-  it("parses $-amount then multi-word contact (Leo Gonzalez)", () => {
-    expect(parseGiftStock("Send $2 of Apple stock to Leo Gonzalez")).toEqual({
-      to: "Leo Gonzalez",
-      stock: "Apple",
-      amount: "2",
-      isUsd: true,
-    });
-  });
-
-  it("does not steal plain USDC sends", () => {
-    expect(parseGiftStock("send mom 10 usdc")).toBeNull();
-    expect(parseGiftStock("send $10 to mom")).toBeNull();
-  });
-});
-
-const pendingGift: PendingGiftStock = {
-  createdAt: 1,
-  step: "confirm",
-  to: "Degeneer",
-  stock: "Apple",
-  amount: "3",
-  isUsd: true,
-  recipient: {
-    kind: "wallet",
-    address: "0x1111111111111111111111111111111111111111",
-    display: "Degeneer (+919330266945)",
-    name: "Degeneer",
-  },
-  quote: {
-    plainName: "Apple stock",
-    amountLabel: "$5 of Apple stock",
-    usdcCostHuman: "5",
-    notionalUsd: 5,
-    maxUsd: 5,
-    sharesHuman: "0.009",
-    symbol: "AAPLc",
-    sharePriceUsd: 317.07,
-  },
-};
 
 describe("gift stock copy", () => {
   it("says what we are doing without gift for or a phone dump", () => {

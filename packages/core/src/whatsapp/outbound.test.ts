@@ -1,3 +1,4 @@
+import { singleBubbleTextOutbound } from "@/imessage/outbound.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -41,5 +42,13 @@ describe("renderWhatsappOutbound", () => {
     expect(rendered[0]?.text).toContain("Swap 10 USDC to ETH");
     expect(rendered[0]?.text).toContain("https://app.basemate.app/approve/mock");
     expect(rendered[0]?.previewUrl).toBe(true);
+  });
+});
+
+describe("renderWhatsappOutbound single bubble", () => {
+  it("sends the bubble's text, not undefined", () => {
+    expect(renderWhatsappOutbound(singleBubbleTextOutbound("You're all set 👋"))).toEqual([
+      { text: "You're all set 👋", previewUrl: false },
+    ]);
   });
 });

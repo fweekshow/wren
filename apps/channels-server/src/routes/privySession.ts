@@ -4,6 +4,7 @@ import { createPublicKey, verify as verifySig } from "node:crypto";
 import { WalletAdapter } from "@/discovery/adapters/wallet.adapter.js";
 import { canonicalizeSenderId } from "@/messaging/utils/senderId.utils.js";
 import { ensureWrenColumns, phoneForPrivyUser, setPrivyUserId } from "@/messaging/wrenAccount.js";
+import { imessageLineFor } from "@/imessage/photonUsers.js";
 import { connectPrefill, createConnectCode } from "@/messaging/wrenConnect.js";
 import { createPortfolioAccessToken } from "@/portfolio/access.js";
 import { logger } from "@/utils/logger.js";
@@ -138,7 +139,7 @@ export async function privySession(req: Request, res: Response): Promise<void> {
       } else if (hasEmail) {
         const connect = await createConnectCode({ pending: { privyUserId: privyId, walletId, address } });
         res.setHeader("Cache-Control", "no-store");
-        res.json({ needsPhone: true, connect: { ...connect, targets: connectTargets(connect.code) } });
+        res.json({ needsPhone: true, connect: { ...connect, targets: await connectTargets(connect.code) } });
         return;
       } else {
         res.status(400).json({ error: "Add a phone number to continue." });
@@ -174,11 +175,18 @@ export async function privySession(req: Request, res: Response): Promise<void> {
   }
 }
 
-export function connectTargets(code: string | null = null) {
+/**
+ * Where the Connect screen sends someone. On Photon's free plan each person
+ * has their own iMessage number, so it's looked up per user; a fixed
+ * WREN_IMESSAGE_NUMBER (a dedicated line) still wins when it's set.
+ */
+export async function connectTargets(code: string | null = null, phone: string | null = null) {
   const prefill = connectPrefill(code);
+  const fixed = process.env.WREN_IMESSAGE_NUMBER?.trim() || "";
+  const imessageNumber = fixed || (phone ? ((await imessageLineFor(phone)) ?? "") : "");
   return {
     imessage: {
-      number: process.env.WREN_IMESSAGE_NUMBER?.trim() || "",
+      number: imessageNumber,
       prefill,
     },
     whatsapp: {

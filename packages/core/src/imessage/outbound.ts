@@ -1,7 +1,7 @@
 import { richlink } from "spectrum-ts";
 import { customizedMiniApp, effect, imessage } from "spectrum-ts/providers/imessage";
 
-import { type AIResponse } from "@/discovery/ai.js";
+import { type AIResponse } from "@/discovery/ai/types.js";
 import { buildSignedPortfolioUrl } from "@/portfolio/access.js";
 
 export const PORTFOLIO_VIEW_LINK_LABEL = "View more details";

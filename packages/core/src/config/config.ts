@@ -82,6 +82,23 @@ interface Config {
     appSecret: string;
     requestTimeoutMs: number;
     cursorKey: string;
+    /** "photon" (event stream), "meta" (Cloud API webhook) or "twilio" (Twilio's WhatsApp sender). */
+    transport: "photon" | "meta" | "twilio";
+    /** Token Meta echoes back when verifying the webhook URL. */
+    verifyToken: string;
+    graphVersion: string;
+  };
+  twilio: {
+    accountSid: string;
+    /** Signs incoming webhooks; also sends when no API key is set. */
+    authToken: string;
+    /** Optional API key (SK...) used to send instead of the auth token. */
+    apiKeySid: string;
+    apiKeySecret: string;
+    /** E.164 number of the Twilio WhatsApp sender. */
+    whatsappFrom: string;
+    /** Public URL Twilio posts to; signatures are computed over it exactly. */
+    webhookUrl: string;
   };
   imessageMiniApp: {
     appName: string;
@@ -298,6 +315,21 @@ export const config: Config = {
       ? whatsappRequestTimeoutMs
       : 20_000,
     cursorKey: process.env.WHATSAPP_CURSOR_KEY?.trim() || "whatsapp:events",
+    transport: ((): "photon" | "meta" | "twilio" => {
+      const t = process.env.WHATSAPP_TRANSPORT?.trim().toLowerCase();
+      return t === "meta" || t === "twilio" ? t : "photon";
+    })(),
+    verifyToken: process.env.WHATSAPP_VERIFY_TOKEN?.trim() || "",
+    graphVersion: process.env.WHATSAPP_GRAPH_VERSION?.trim() || "v21.0",
+  },
+  twilio: {
+    accountSid: process.env.TWILIO_ACCOUNT_SID?.trim() || "",
+    authToken: process.env.TWILIO_AUTH_TOKEN?.trim() || "",
+    apiKeySid: process.env.TWILIO_API_KEY_SID?.trim() || "",
+    apiKeySecret: process.env.TWILIO_API_KEY_SECRET?.trim() || "",
+    whatsappFrom:
+      process.env.TWILIO_WHATSAPP_FROM?.trim() || process.env.WREN_WHATSAPP_NUMBER?.trim() || "",
+    webhookUrl: process.env.TWILIO_WEBHOOK_URL?.trim() || "",
   },
   imessageMiniApp: {
     appName: process.env.IMESSAGE_MINIAPP_APP_NAME?.trim() || "Basemate",
