@@ -94,7 +94,8 @@ export const copy = {
   sentMoreWays: 'More ways',
   sentNotNow: 'Not now',
   sentHold: (when: string) => `It comes back to you if it isn’t opened in ${when}.`,
-  sentShareMessage: (what: string, url: string) => `I sent you ${what} on Wren. Claim it here: ${url}`,
+  // The link alone on the last line, so iMessage and WhatsApp unfurl it into the card.
+  sentShareMessage: (what: string, url: string) => `I sent you ${what} on Wren 🎁\n${url}`,
   sentHome: 'Home',
   connectTitle: 'Connect',
   connectPhoneHint: 'This is the number friends send to.',

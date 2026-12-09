@@ -58,10 +58,25 @@ export async function claimCodeFor(giftId: string): Promise<string> {
   const { rows } = await db.query(
     `INSERT INTO wren_claim_links (code, gift_id) VALUES ($1, $2)
      ON CONFLICT (gift_id) DO UPDATE SET gift_id = EXCLUDED.gift_id
-     RETURNING code`,
+     RETURNING code, (xmax = 0) AS inserted`,
     [newClaimCode(), giftId],
   );
-  return String((rows[0] as { code: string }).code);
+  const row = rows[0] as { code: string; inserted?: boolean };
+  // A new link is about to be texted: render its card now, so the first
+  // unfurl (iMessage and WhatsApp give up after a few seconds) is a cache hit.
+  if (row.inserted) void warmCard(giftId);
+  return String(row.code);
+}
+
+async function warmCard(giftId: string): Promise<void> {
+  try {
+    const gift = await StockGiftAdapter.get(giftId);
+    if (!gift) return;
+    const { cardPng } = await import("@/people/wrenClaimPage.js");
+    await cardPng(await cardFor(gift));
+  } catch {
+    // Only a warm-up: the image route renders on demand anyway.
+  }
 }
 
 export async function claimLink(giftId: string): Promise<string> {
@@ -199,12 +214,25 @@ export async function cardFor(row: StockGiftRow): Promise<ClaimCard> {
   };
 }
 
-/** "Mateo sent you $50 of Apple" / "You've been sent $50 of Apple". */
-export function cardTitle(card: Pick<ClaimCard, "from" | "amount" | "stockName">): string {
-  const what = card.amount ? `${card.amount} of ${card.stockName}` : card.stockName;
-  return card.from ? `${card.from} sent you ${what}` : `You've been sent ${what}`;
+/** "Mateo sent you $50 of Apple" / "You've been sent $50 of Apple", kept under 60 characters for the unfurl. */
+export function cardTitle(card: Pick<ClaimCard, "from" | "amount" | "stockName"> & { ticker?: string }): string {
+  const make = (name: string, from: string | null) => {
+    const what = card.amount ? `${card.amount} of ${name}` : name;
+    return from ? `${from} sent you ${what}` : `You've been sent ${what}`;
+  };
+  const full = make(card.stockName, card.from);
+  if (full.length <= 60) return full;
+  const short = make(card.ticker || card.stockName, card.from);
+  if (short.length <= 60) return short;
+  return make(card.ticker || card.stockName, card.from ? card.from.slice(0, 20).trim() : null).slice(0, 60);
 }
 
+/** How long it waits for them, in words ("3 days"). */
+export function holdText(hours: number): string {
+  return hours >= 24 ? `${Math.round(hours / 24)} days` : `${hours} hours`;
+}
+
+/** The unfurl's description line. */
 export function cardLine(card: Pick<ClaimCard, "state" | "from" | "holdHours">): string {
   switch (card.state) {
     case "claimed":
@@ -213,9 +241,7 @@ export function cardLine(card: Pick<ClaimCard, "state" | "from" | "holdHours">):
       return "It's in your Wren account.";
     case "returned":
       return `This one went back to ${card.from ?? "the sender"}.`;
-    case "sending":
-      return "On its way. Open Wren to claim it.";
     default:
-      return `Claim it on Wren within ${card.holdHours >= 24 ? `${Math.round(card.holdHours / 24)} days` : `${card.holdHours} hours`}.`;
+      return "Get Wren to claim it and start sending.";
   }
 }
