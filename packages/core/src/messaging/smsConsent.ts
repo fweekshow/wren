@@ -18,7 +18,7 @@ export const SMS_ENROLLED =
 export const SMS_STOP = "Basemate: You are unsubscribed. No further messages will be sent.";
 
 export const SMS_HELP =
-  "Basemate: For help, email support@basemate.app or visit https://basemate.app/messaging. Reply STOP to unsubscribe.";
+  "Basemate: For help, email mateo@basemate.app or visit https://basemate.app/messaging. Reply STOP to unsubscribe.";
 
 /** Each person has their own Wren number on Photon's shared pool, so there's no single number to name. */
 export const SMS_OPT_IN_ASK = "They won't get a text until they turn on Wren in the app.";
