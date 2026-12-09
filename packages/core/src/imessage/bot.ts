@@ -3,10 +3,9 @@ import { reaction, resolveContents, Spectrum, typing } from "spectrum-ts";
 import { imessage } from "spectrum-ts/providers/imessage";
 
 import { config } from "@/config/config.js";
-import { DiscoveryAI } from "@/discovery/ai.js";
 import { db } from "@/discovery/db.js";
 import { deliverDeferredRecipientClaim } from "@/messaging/deferredRecipientClaim.js";
-import { createImessageHandler } from "@/messaging/handler.js";
+import { createWrenHandler } from "@/messaging/handler.js";
 import type { CreateMessagingHandlerOptions } from "@/messaging/handler.types.js";
 import { isSpectrumSmsDm } from "@/messaging/smsConsent.js";
 import {
@@ -36,7 +35,6 @@ import { FlashFillPoller } from "@/discovery/flash/fillPoller.js";
 import { waitForImessageGrpc } from "./grpcReady.js";
 import { isNonRetryableSendError, isTransientOutboundError } from "./outboundErrors.js";
 import { acknowledgeInboundMessage } from "./acknowledgement.js";
-import { applyImessageChatBackground } from "./chatBackgrounds.js";
 import {
   isImessageMentioned,
   isReplyToOwnImessage,
@@ -190,7 +188,7 @@ function normalizeSpaceType(value: unknown): "dm" | "group" | undefined {
  * events to the HTTP webhook endpoint.
  */
 export async function startImessageBot(
-  handlerOptions: CreateMessagingHandlerOptions = {},
+  _handlerOptions: CreateMessagingHandlerOptions = {},
 ): Promise<void> {
   if (!config.spectrum.projectId || !config.spectrum.projectSecret) {
     throw new Error(
@@ -744,20 +742,8 @@ export async function startImessageBot(
   // Per-conversation serialisation is preserved via a spaceChains Map keyed on
   // space.id — exactly as in the previous stream-based architecture.
 
-  const ai = new DiscoveryAI();
-  const handler = createImessageHandler(ai, undefined, {
-    ...handlerOptions,
-    onProductModeDetected: (args) => {
-      void Promise.resolve(handlerOptions.onProductModeDetected?.(args)).catch((err) =>
-        console.warn("⚠️ [iMessage] product mode hook failed:", err),
-      );
-      if (args.conversationId !== args.senderId) return;
-      void applyImessageChatBackground({
-        senderId: args.senderId,
-        mode: args.mode,
-      });
-    },
-  });
+  const handler = createWrenHandler({ platform: "imessage" });
+
   async function processDelivery(
     row: Awaited<ReturnType<typeof WebhookDeliveryAdapter.claimPending>>[number],
   ): Promise<void> {

@@ -4,7 +4,7 @@ import {
 } from "@photon-ai/whatsapp-business";
 
 import { config } from "@/config/config.js";
-import { createImessageHandler } from "@/messaging/handler.js";
+import { createWrenHandler } from "@/messaging/handler.js";
 import {
   portfolioReviewDelivery,
   PortfolioReviewPoller,
@@ -107,11 +107,7 @@ export async function startWhatsappBot(): Promise<void> {
         timeout: config.whatsapp.requestTimeoutMs,
       });
   await WhatsappCursorAdapter.createTable();
-  const handler = createImessageHandler(
-    undefined,
-    undefined,
-    { platform: "whatsapp", logPrefix: "[WhatsApp]" },
-  );
+  const handler = createWrenHandler({ platform: "whatsapp" });
   let cursor = await WhatsappCursorAdapter.get(config.whatsapp.cursorKey);
   let shuttingDown = false;
   const senderChains = new Map<string, Promise<void>>();
