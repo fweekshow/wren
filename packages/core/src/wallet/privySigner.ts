@@ -1,6 +1,7 @@
 import type { WalletCall } from "@basemate/shared";
 
 import { logger } from "@/utils/logger.js";
+import { withBuilderCode } from "@/wallet/builderCode.js";
 
 import {
   EmbeddedWalletError,
@@ -103,7 +104,8 @@ export class EmbeddedWalletAdapter {
           params: {
             transaction: {
               to: call.to,
-              data: call.data ?? "0x",
+              // Base builder code: credits the activity to Wren (ERC-8021).
+              data: withBuilderCode(call.data),
               value: call.value ? `0x${BigInt(call.value).toString(16)}` : "0x0",
             },
           },
