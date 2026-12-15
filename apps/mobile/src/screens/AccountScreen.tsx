@@ -57,7 +57,6 @@ type Props = {
   onBuy: () => void;
   onOpenStock: (stock: Stock) => void;
   onSettings: () => void;
-  onAllStocks: () => void;
   onActivity: () => void;
   onConnect: () => void;
   onOpenPerson: (phone: string, name?: string) => void;
@@ -67,7 +66,6 @@ type Props = {
 const logo = require('../../assets/logo.png');
 const TILE_GAP = 10;
 // Account shows a few stocks; the full list is a tap away (it's searchable).
-const TILE_LIMIT = 6;
 
 /** Balance over today: cash + each stock's shares × its price along the sparkline. */
 export function balanceLine(cash: number, holdings: Portfolio['holdings'], market: Map<string, MarketItem>): {
@@ -244,7 +242,7 @@ export function AccountScreen(props: Props) {
         <View style={styles.section}>
           <SectionLabel>{copy.stocksYouCanSend}</SectionLabel>
           <View style={[styles.grid, { marginTop: 12 }]}>
-            {toSend.slice(0, TILE_LIMIT).map((s, i) => {
+            {toSend.map((s, i) => {
               const m = market.get(s.symbol);
               return (
                 <StockTile
@@ -261,15 +259,6 @@ export function AccountScreen(props: Props) {
               );
             })}
           </View>
-          {toSend.length > TILE_LIMIT && (
-            <Pressable
-              onPress={props.onAllStocks}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.seeAllButton, pressed && { backgroundColor: color.pressed }]}
-            >
-              <Text style={styles.seeAllButtonText}>{copy.seeAllStocks(toSend.length)}</Text>
-            </Pressable>
-          )}
         </View>
       )}
 
@@ -441,16 +430,6 @@ const styles = StyleSheet.create({
   ticker: { ...type.ticker, color: color.textSecondary, marginTop: 2 },
   price: { ...type.price, color: color.ink },
   valueCol: { width: 92, alignItems: 'flex-end', gap: 4 },
-  seeAll: { ...type.label, color: color.ink },
-  seeAllButton: {
-    marginTop: 12,
-    height: 56,
-    borderRadius: 999,
-    backgroundColor: color.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  seeAllButtonText: { fontFamily: font.bold, fontSize: 17, color: color.ink },
   whenText: { ...type.caption, color: color.textTertiary },
   faces: { paddingHorizontal: spacing.screenPad, gap: 14, marginTop: 24 },
   face: { width: 84, alignItems: 'center', gap: 8 },

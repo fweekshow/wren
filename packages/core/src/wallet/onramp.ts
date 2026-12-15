@@ -118,6 +118,7 @@ export interface HeadlessOnrampOrderResponse {
     destinationAddress: string;
     destinationNetwork: string;
     partnerUserRef?: string;
+    txHash?: string;
   };
   paymentLink?: {
     url: string;
@@ -203,6 +204,34 @@ export async function createHeadlessOnrampOrder(
   }
 
   return (await res.json()) as HeadlessOnrampOrderResponse;
+}
+
+export type OnrampOrder = HeadlessOnrampOrderResponse["order"];
+
+/** Read one headless order: GET /platform/v2/onramp/orders/{orderId}. Null when Coinbase has no such order. */
+export async function getOnrampOrder(orderId: string): Promise<OnrampOrder | null> {
+  if (!/^[a-f0-9-]{36}$/.test(orderId)) return null;
+  if (!config.cdp.onrampApiKeyId || !config.cdp.onrampApiKeySecret) {
+    throw new Error("CDP onramp API keys are not configured — cannot read a headless onramp order");
+  }
+  const path = `${HEADLESS_ONRAMP_ORDER_PATH}/${orderId}`;
+  const jwt = await generateJwt({
+    apiKeyId: config.cdp.onrampApiKeyId,
+    apiKeySecret: config.cdp.onrampApiKeySecret,
+    requestMethod: "GET",
+    requestHost: CDP_API_HOST,
+    requestPath: path,
+  });
+  const res = await fetch(`https://${CDP_API_HOST}${path}`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`onramp order read failed (${res.status}): ${text}`);
+  }
+  const body = (await res.json()) as { order?: OnrampOrder };
+  return body.order ?? null;
 }
 
 /** iMessage senderIds are E.164; Coinbase Headless Onramp needs a US number. */

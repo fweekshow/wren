@@ -8,13 +8,16 @@
  *
  * Coinbase needs a verified US phone (within 60 days) and a verified email.
  * Wren's sign-in is a Privy SMS code, so each sign-in stamps phoneVerifiedAt;
- * the email is verified once with a 6-digit code (wallet/emailOtp.ts).
+ * when that stamp is missing or too old the app asks for a fresh SMS code
+ * (409 need_phone_code). The email is verified once with a 6-digit code
+ * (wallet/emailOtp.ts).
  */
 import { config } from "@/config/config.js";
 import { WalletAdapter } from "@/discovery/adapters/wallet.adapter.js";
 import {
   APPLE_PAY_METHOD,
   createHeadlessOnrampOrder,
+  getOnrampOrder,
   isCoinbaseRegionForbiddenError,
 } from "@/wallet/onramp.js";
 import { headlessBlockedReasonFromError } from "@/wallet/onrampLimits.js";
@@ -24,9 +27,11 @@ import { logger } from "@/utils/logger.js";
 /** Coinbase's Apple Pay minimum is about $5. */
 export const APPLE_PAY_MIN_USD = 5;
 export const APPLE_PAY_MAX_USD = 500;
-/** App sessions last 30 days, so a signed-in phone was verified at most this long ago. */
-const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const PHONE_VERIFIED_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
+/**
+ * Coinbase takes a phone verified within 60 days. Ask again a few days early
+ * so an order made near the edge isn't refused by clock skew or a slow tap.
+ */
+const PHONE_VERIFIED_MAX_AGE_MS = 55 * 24 * 60 * 60 * 1000;
 
 export type ApplePayErrorCode =
   | "bad_amount"
@@ -34,6 +39,7 @@ export type ApplePayErrorCode =
   | "no_wallet"
   | "need_email"
   | "need_email_code"
+  | "need_phone_code"
   | "limit"
   | "unavailable";
 
@@ -50,10 +56,15 @@ export function isUsPhone(phone: string): boolean {
   return /^\+1[2-9]\d{9}$/.test(phone);
 }
 
-/** When the phone was last verified: the stamped sign-in, else the oldest a live session can be. */
-export function phoneVerifiedAt(stamped: Date | null | undefined, now = new Date()): Date {
-  if (stamped && now.getTime() - stamped.getTime() < PHONE_VERIFIED_MAX_AGE_MS) return stamped;
-  return new Date(now.getTime() - SESSION_MAX_AGE_MS);
+/**
+ * When the phone was last verified by an SMS code we saw (a Privy sign-in), or
+ * null when there's no such code recent enough. Never guessed: Coinbase takes
+ * this as our word that the number was checked.
+ */
+export function phoneVerifiedAt(stamped: Date | null | undefined, now = new Date()): Date | null {
+  if (!stamped) return null;
+  const age = now.getTime() - stamped.getTime();
+  return age >= 0 && age < PHONE_VERIFIED_MAX_AGE_MS ? stamped : null;
 }
 
 export async function startAppApplePay(input: {
@@ -76,12 +87,16 @@ export async function startAppApplePay(input: {
   if (!data.emailVerifiedAt) throw new ApplePayError("need_email_code", 409);
 
   const now = new Date();
+  // Sandbox orders take any number and any time; real ones need a real code.
+  const verifiedAt = phoneVerifiedAt(data.phoneVerifiedAt, now) ?? (sandbox ? now : null);
+  if (!verifiedAt) throw new ApplePayError("need_phone_code", 409);
+
   try {
     const order = await createHeadlessOnrampOrder({
       address: embedded.address,
       email: data.email,
       phoneNumber: isUsPhone(phone) ? phone : "+12345678901",
-      phoneNumberVerifiedAt: phoneVerifiedAt(data.phoneVerifiedAt, now).toISOString(),
+      phoneNumberVerifiedAt: verifiedAt.toISOString(),
       // The app shows Coinbase's terms right above the button the user taps.
       agreementAcceptedAt: now.toISOString(),
       paymentAmount: amountUsd.toFixed(2),
@@ -110,4 +125,30 @@ export async function startAppApplePay(input: {
     }
     throw new ApplePayError("unavailable", 502);
   }
+}
+
+export type AppApplePayStatus = "pending" | "processing" | "completed" | "failed";
+
+/**
+ * Where an Apple Pay order stands, for the app to follow after the sheet
+ * closes. Coinbase sends no final webhook for an abandoned order, so the app
+ * asks. Only the wallet the order pays into can read it.
+ */
+export async function getAppApplePayOrder(input: {
+  phone: string;
+  orderId: string;
+}): Promise<{ status: AppApplePayStatus; txHash: string | null } | null> {
+  const embedded = await WalletAdapter.getEmbeddedWallet(input.phone);
+  if (!embedded?.address) return null;
+  const order = await getOnrampOrder(input.orderId);
+  if (!order || order.destinationAddress?.toLowerCase() !== embedded.address.toLowerCase()) return null;
+  const s = order.status ?? "";
+  const status: AppApplePayStatus = s.endsWith("_COMPLETED")
+    ? "completed"
+    : s.endsWith("_FAILED")
+      ? "failed"
+      : s.endsWith("_PROCESSING")
+        ? "processing"
+        : "pending";
+  return { status, txHash: order.txHash ?? null };
 }

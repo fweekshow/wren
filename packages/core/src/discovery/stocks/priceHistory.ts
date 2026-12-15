@@ -16,7 +16,8 @@ import { base } from "viem/chains";
 
 import { resolveBaseRpcUrl } from "@/chain/base-rpc.js";
 import { db } from "@/discovery/db.js";
-import { listSpotBuyableOffers } from "@/discovery/doppler/stockCatalog.js";
+import { listSpotBuyableOffers, STOCK_CATALOG } from "@/discovery/doppler/stockCatalog.js";
+import { getSlipstreamUsdcPoolLiquidityUsd } from "@/discovery/ai/tools/swap.js";
 import { isUsEquityMarketHours, resolveStockToken } from "@/discovery/doppler/stockRegistry.js";
 import { liveSharePriceUsd } from "@/discovery/stocks/giftStock.service.js";
 import { navFeeds, withNavFeed } from "@/discovery/stocks/navFeeds.js";
@@ -94,9 +95,10 @@ export async function snapshotStockPrices(now = new Date()): Promise<number> {
     const entry = { ...resolved, feedAddress: feeds.get(resolved.address.toLowerCase()) ?? resolved.feedAddress };
     const live = await liveSharePriceUsd(entry).catch(() => null);
     if (!live) continue;
-    // Chainlink pauses when the US market is closed. Without a live pool price,
-    // saving its last answer would draw a flat line all night: skip the slot.
-    if (live.source === "chainlink" && !isUsEquityMarketHours(now)) continue;
+    // A 24/5 feed stops when the US market is closed. Without a live pool
+    // price, saving its last answer would draw a flat line all night: skip the
+    // slot. A 24/7 feed keeps pricing, so it's saved around the clock.
+    if (live.source === "chainlink" && !live.allWeek && !isUsEquityMarketHours(now)) continue;
     rows.push({ symbol: offer.symbol, at: slot, price: live.priceUsd, source: live.source });
   }
   await insertPrices(rows);
@@ -293,10 +295,37 @@ export function dropRepeats(points: [number, number][]): [number, number][] {
 // with only an Aerodrome pool can sit at a stale price nobody trades, so they
 // stay hidden; one comes back by itself once Coinbase publishes its feed.
 const PRICEABLE_WINDOW = "4 days";
+
+/** A send buys on the pool, so a thinner pool than this means a bad fill. */
+export const MIN_POOL_LIQUIDITY_USD = 100_000;
+
+/**
+ * Deep enough to list. Unknown liquidity (pool found on-chain, DexScreener
+ * silent) keeps the stocks the catalog already vouches for with its own feed
+ * and holds back new ones until it can be measured.
+ */
+export function deepEnough(liquidityUsd: number | null, catalogHasFeed: boolean): boolean {
+  if (liquidityUsd === null) return catalogHasFeed;
+  return liquidityUsd >= MIN_POOL_LIQUIDITY_USD;
+}
+
+async function liquidEnough(symbols: Set<string>): Promise<Set<string>> {
+  const offers = STOCK_CATALOG.filter((o) => symbols.has(o.symbol));
+  const checked = await Promise.all(
+    offers.map(async (o) => {
+      const liq = await getSlipstreamUsdcPoolLiquidityUsd(o.address).catch(() => null);
+      const ok = deepEnough(liq, Boolean(o.feedAddress));
+      if (!ok) logger.info({ symbol: o.symbol, liquidityUsd: liq }, "[prices] pool too thin to list");
+      return ok ? o.symbol : null;
+    }),
+  );
+  return new Set(checked.filter((s): s is string => !!s));
+}
 let priceableCache: { at: number; symbols: Set<string> | null } | null = null;
 
 /**
- * Symbols with a Chainlink feed and a recent saved price. When saved prices
+ * Symbols with a Chainlink feed, a recent saved price and a pool deep enough
+ * to buy on (MIN_POOL_LIQUIDITY_USD). When saved prices
  * can't be known yet (no snapshots so far, or the database is unreachable),
  * every stock with a feed, so the list is never empty by mistake.
  */
@@ -314,6 +343,7 @@ export async function priceableSymbols(): Promise<Set<string> | null> {
   } catch {
     symbols = withFeed;
   }
+  symbols = await liquidEnough(symbols);
   priceableCache = { at: Date.now(), symbols };
   return symbols;
 }

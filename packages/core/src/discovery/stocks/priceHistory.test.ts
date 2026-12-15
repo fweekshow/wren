@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changePct, downsample, dropRepeats, onlyPriceable } from "./priceHistory.js";
+import { changePct, deepEnough, downsample, dropRepeats, MIN_POOL_LIQUIDITY_USD, onlyPriceable } from "./priceHistory.js";
 
 describe("only priceable stocks", () => {
   const items = [{ symbol: "AAPLc" }, { symbol: "ARMc" }, { symbol: "NVDAc" }];
@@ -58,5 +58,19 @@ describe("dropRepeats", () => {
       [3, 1],
     ];
     expect(dropRepeats(pts)).toEqual(pts);
+  });
+});
+
+describe("pool liquidity floor", () => {
+  it("lists a pool at or above the floor and hides a thinner one", () => {
+    expect(MIN_POOL_LIQUIDITY_USD).toBe(100_000);
+    expect(deepEnough(100_000, false)).toBe(true);
+    expect(deepEnough(4_054, true)).toBe(false);
+    expect(deepEnough(0, true)).toBe(false);
+  });
+
+  it("when liquidity is unknown, keeps catalog-vouched stocks and holds back new ones", () => {
+    expect(deepEnough(null, true)).toBe(true);
+    expect(deepEnough(null, false)).toBe(false);
   });
 });

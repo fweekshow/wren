@@ -336,10 +336,7 @@ function Shell() {
     (c: Country) => {
       if (screen.name !== 'country') return;
       const person = screen.person;
-      const raw =
-        person.phones.find((ph) => !ph.e164)?.raw ??
-        person.bestPhone?.raw ??
-        '';
+      const raw = rawNumberOf(person);
       const e164 = applyDialCode(raw, c.dial);
       if (!e164) {
         back();
@@ -470,7 +467,6 @@ function Shell() {
           onSend={() => go({ name: 'what', purpose: 'send' })}
           onBuy={() => go({ name: 'what', purpose: 'buy' })}
           onOpenStock={(stock) => go({ name: 'stock', stock })}
-          onAllStocks={() => go({ name: 'what', purpose: 'browse' })}
           onSettings={() => go({ name: 'settings' })}
           onActivity={() => go({ name: 'activity' })}
           onConnect={() => go({ name: 'connect' })}
@@ -544,6 +540,7 @@ function Shell() {
         <CountryPickerScreen
           onBack={back}
           onPick={pickCountry}
+          who={{ name: screen.person.firstName, number: rawNumberOf(screen.person).trim() }}
         />
       )}
       {screen.name === 'amount' && (
@@ -592,6 +589,11 @@ function Shell() {
       )}
     </>
   );
+}
+
+/** The saved number that has no country code: the one the country screen completes. */
+function rawNumberOf(person: Person): string {
+  return person.phones.find((ph) => !ph.e164)?.raw ?? person.bestPhone?.raw ?? '';
 }
 
 const styles = StyleSheet.create({

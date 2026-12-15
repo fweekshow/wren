@@ -1,13 +1,13 @@
 // Settings: who sees your moves, where you get messages, cash, what it costs.
 
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { color, layout, spacing, type } from '../theme';
 import { HeaderBack } from '../components/HeaderBack';
-import { Card, PillButton, rowLine, SectionLabel } from '../components/Market';
+import { Card, rowLine, SectionLabel } from '../components/Market';
 import { PrivacyChoices } from '../components/PrivacyChoices';
-import { ConnectState, getConnectState, getPrivacy, setPrivacy, Visibility } from '../api';
+import { ConnectState, getConnectState, getPrivacy, setPrivacy, turnOffChannel, Visibility } from '../api';
 import { copy } from '../copy';
 
 type Props = {
@@ -21,13 +21,16 @@ export function SettingsScreen({ onBack, onConnect, onAddCash, onSignOut }: Prop
   const [visibility, setVis] = useState<Visibility | null>(null);
   const [connect, setConnect] = useState<ConnectState | null>(null);
 
+  const refreshConnect = () =>
+    getConnectState()
+      .then(setConnect)
+      .catch(() => undefined);
+
   useEffect(() => {
     getPrivacy()
       .then((p) => setVis(p.visibility))
       .catch(() => setVis('only_me'));
-    getConnectState()
-      .then(setConnect)
-      .catch(() => undefined);
+    void refreshConnect();
   }, []);
 
   const pick = (v: Visibility) => {
@@ -37,9 +40,37 @@ export function SettingsScreen({ onBack, onConnect, onAddCash, onSignOut }: Prop
   };
 
   const channels = [
-    { label: copy.iMessage, on: !!connect?.imessageOptedInAt },
-    { label: copy.whatsapp, on: !!connect?.whatsappOptedInAt },
+    { id: 'imessage' as const, label: copy.iMessage, on: !!connect?.imessageOptedInAt },
+    { id: 'whatsapp' as const, label: copy.whatsapp, on: !!connect?.whatsappOptedInAt },
   ];
+
+  // On needs a text from them (that's the opt-in), so it opens Connect.
+  // Off asks once, then stops messages on that app.
+  const toggle = (c: (typeof channels)[number], next: boolean) => {
+    if (next) {
+      onConnect();
+      return;
+    }
+    Alert.alert(copy.turnOffTitle(c.label), copy.turnOffBody(c.label), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: copy.turnOff,
+        style: 'destructive',
+        onPress: () => {
+          setConnect((prev) =>
+            prev
+              ? c.id === 'imessage'
+                ? { ...prev, imessageOptedInAt: null }
+                : { ...prev, whatsappOptedInAt: null }
+              : prev,
+          );
+          void turnOffChannel(c.id)
+            .catch(() => Alert.alert(copy.couldntTurnOff))
+            .finally(refreshConnect);
+        },
+      },
+    ]);
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -65,13 +96,13 @@ export function SettingsScreen({ onBack, onConnect, onAddCash, onSignOut }: Prop
             {channels.map((c, i) => (
               <View key={c.label} style={[styles.row, rowLine(i, channels.length)]}>
                 <Text style={[styles.body, { flex: 1 }]}>{c.label}</Text>
-                {c.on ? (
-                  <Text style={styles.on}>{copy.channelOn}</Text>
-                ) : (
-                  <PillButton onPress={onConnect} style={{ backgroundColor: color.canvas }}>
-                    {copy.channelConnect}
-                  </PillButton>
-                )}
+                <Switch
+                  value={c.on}
+                  disabled={!connect}
+                  onValueChange={(next) => toggle(c, next)}
+                  trackColor={{ true: color.ink, false: color.hairline }}
+                  accessibilityLabel={c.label}
+                />
               </View>
             ))}
           </Card>
@@ -112,7 +143,6 @@ const styles = StyleSheet.create({
   section: { marginTop: 32 },
   row: { minHeight: 64, paddingLeft: 20, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
   body: { ...type.body, color: color.ink },
-  on: { ...type.label, color: color.textSecondary, paddingRight: 8 },
   cost: { ...type.body, color: color.ink, paddingHorizontal: 20, paddingVertical: 8 },
   signOut: { marginTop: 40, alignSelf: 'center' },
   signOutText: { ...type.label, color: color.textSecondary },

@@ -614,6 +614,8 @@ type SlipstreamUsdcPairMeta = {
   routerAddress: Address;
   priceUsd: number;
   tickSpacing: number;
+  /** DexScreener's pool liquidity in USD; absent when the pool was found on-chain. */
+  liquidityUsd?: number;
 };
 
 // Pools rarely change, but the price does: a found pool is kept for a minute
@@ -629,6 +631,13 @@ export async function getSlipstreamUsdcPoolPriceUsd(
 ): Promise<number | null> {
   const meta = await fetchSlipstreamUsdcPairMeta(tokenAddress);
   return meta?.priceUsd ?? null;
+}
+
+/** USD liquidity of the routed USDC pool: 0 with no pool, null when unknown. */
+export async function getSlipstreamUsdcPoolLiquidityUsd(tokenAddress: string): Promise<number | null> {
+  const meta = await fetchSlipstreamUsdcPairMeta(tokenAddress);
+  if (!meta) return 0;
+  return typeof meta.liquidityUsd === "number" ? meta.liquidityUsd : null;
 }
 
 /** Aerodrome Slipstream pool paired with USDC (e.g. MXNB/USDC CL). */
@@ -684,7 +693,13 @@ async function fetchSlipstreamUsdcPairMeta(
       const [tickSpacing, factory] = read;
       const routerAddress = SLIPSTREAM_ROUTER_BY_FACTORY.get(factory.toLowerCase());
       if (!routerAddress) continue;
-      return remember({ poolAddress, routerAddress, priceUsd: Number(pair.priceUsd), tickSpacing: Number(tickSpacing) });
+      return remember({
+        poolAddress,
+        routerAddress,
+        priceUsd: Number(pair.priceUsd),
+        tickSpacing: Number(tickSpacing),
+        liquidityUsd: pair.liquidity?.usd,
+      });
     }
     // DexScreener lags new pools by days (UBERc, ADBEc… had none), so ask the
     // Aero CL factory directly before giving up.

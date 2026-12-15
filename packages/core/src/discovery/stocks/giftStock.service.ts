@@ -117,11 +117,11 @@ export function giftChargeUsd(
 }
 
 // ── Wren pricing ─────────────────────────────────────────────────────────────
-// Wren charges a flat $2.99 per send, and the first send is free. Buying for
+// Wren charges a flat $1 per send, and the first send is free. Buying for
 // yourself has no Wren fee. The card cost (Coinbase's ~2.5%) is passed through
 // at cost. Basemate keeps the 1% fee above; Wren sends save their fee on the
 // gift intent (intent.feeUsd) so fulfilment never recomputes 1% for them.
-export const WREN_SEND_FEE_USD = 2.99;
+export const WREN_SEND_FEE_USD = 1;
 
 export function wrenSendFeeUsd(opts: { firstSend: boolean }): number {
   return opts.firstSend ? 0 : WREN_SEND_FEE_USD;
@@ -271,7 +271,7 @@ export async function buildB20UsdcSpotBuy(args: {
  */
 export async function liveSharePriceUsd(
   entry: StockTokenEntry,
-): Promise<{ priceUsd: number; source: StockGiftQuote["priceSource"] } | null> {
+): Promise<{ priceUsd: number; source: StockGiftQuote["priceSource"]; allWeek?: boolean } | null> {
   try {
     const chainlink = await resolveStockNumerairePrice(entry);
     const pool = await getSlipstreamUsdcPoolPriceUsd(entry.address);
@@ -281,7 +281,7 @@ export async function liveSharePriceUsd(
         return { priceUsd: pool, source: driftBps > MAX_POOL_DRIFT_BPS ? "pool" : "blend" };
       }
     }
-    return { priceUsd: chainlink.priceUsd, source: "chainlink" };
+    return { priceUsd: chainlink.priceUsd, source: "chainlink", allWeek: chainlink.allWeek };
   } catch {
     const pool = await getSlipstreamUsdcPoolPriceUsd(entry.address).catch(() => null);
     return pool && pool > 0 ? { priceUsd: pool, source: "pool" } : null;
