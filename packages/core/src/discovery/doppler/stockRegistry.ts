@@ -7,6 +7,7 @@ import { createPublicClient, erc20Abi, getAddress, http, isAddress, type Address
 import { base } from "viem/chains";
 
 import { resolveBaseRpcUrl } from "@/chain/base-rpc.js";
+import { allWeekFeedFor, navFeedFor } from "@/discovery/stocks/navFeeds.js";
 
 import {
   getCatalogOffer,
@@ -439,7 +440,10 @@ export type NumerairePriceResult = {
   updatedAt: Date;
   ageMs: number;
   paused: boolean;
+  /** Live right now: market hours, or any time for a 24/7 feed. */
   inMarketHours: boolean;
+  /** Read from the stock's 24/7 feed. */
+  allWeek: boolean;
 };
 
 const MIN_TRADEABLE_SUPPLY = 1n;
@@ -474,8 +478,28 @@ export async function resolveStockNumerairePriceUsd(entry: StockTokenEntry): Pro
   return result.priceUsd;
 }
 
+/**
+ * A stock's Chainlink price. Uses its 24/7 feed when it has one (live nights,
+ * weekends and holidays); if that can't be read, the regular 24/5 feed.
+ */
 export async function resolveStockNumerairePrice(
   entry: StockTokenEntry,
+): Promise<NumerairePriceResult> {
+  const allWeekFeed = await allWeekFeedFor(entry.address).catch(() => null);
+  if (allWeekFeed) {
+    try {
+      return await readNumerairePrice(entry, allWeekFeed);
+    } catch (err) {
+      // A paused stock stays paused whichever feed we read.
+      if (err instanceof Error && err.message.includes("paused for a corporate action")) throw err;
+    }
+  }
+  return readNumerairePrice(entry, null);
+}
+
+async function readNumerairePrice(
+  entry: StockTokenEntry,
+  allWeekFeed: Address | null,
 ): Promise<NumerairePriceResult> {
   const client = publicClient();
   let paused = false;
@@ -496,10 +520,12 @@ export async function resolveStockNumerairePrice(
       `$${entry.symbol} Chainlink feed is paused for a corporate action — try again after it resumes.`,
     );
   }
-  if (!entry.feedAddress) {
+  // The live feed list (Coinbase + Chainlink's directory) knows feeds the
+  // catalog doesn't; the catalog's own address is the fallback.
+  const feedAddress = allWeekFeed ?? (await navFeedFor(entry.address).catch(() => null)) ?? entry.feedAddress;
+  if (!feedAddress) {
     throw new Error(`$${entry.symbol} has no Chainlink feed`);
   }
-  const feedAddress = entry.feedAddress;
 
   const [round, feedDecimals] = await Promise.all([
     client.readContract({
@@ -545,7 +571,8 @@ export async function resolveStockNumerairePrice(
     throw new Error(`$${entry.symbol} Chainlink updatedAt is in the future`);
   }
   const ageMs = Math.max(0, Date.now() - updatedAt.getTime());
-  const inMarketHours = isUsEquityMarketHours();
+  const allWeek = allWeekFeed !== null;
+  const inMarketHours = allWeek || isUsEquityMarketHours();
   const maxAgeMs = inMarketHours ? 26 * 60 * 60 * 1000 : 96 * 60 * 60 * 1000;
   if (ageMs > maxAgeMs) {
     throw new Error(
@@ -553,7 +580,7 @@ export async function resolveStockNumerairePrice(
     );
   }
 
-  return { priceUsd, updatedAt, ageMs, paused, inMarketHours };
+  return { priceUsd, updatedAt, ageMs, paused, inMarketHours, allWeek };
 }
 
 export async function readTokenDecimals(address: Address): Promise<number> {

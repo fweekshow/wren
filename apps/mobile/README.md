@@ -8,9 +8,13 @@ every pixel lives in [`design/`](./design) — read
 is no mascot. The logo ([`assets/logo.png`](./assets/logo.png)) is the app icon
 and splash.
 
-This repo is the app only. The server (iMessage + WhatsApp channels, stock
-gifts, Apple Pay handoff) lives in the separate `basemate-v2` and
-`basemate-metrics` workspaces and is not touched here.
+The app talks to the channels server in this monorepo
+(`apps/channels-server`, routes in `packages/core/src/api`). Apple Pay is
+Coinbase's headless onramp: `POST /api/app/apple-pay` makes the order
+(`packages/core/src/wallet/appApplePay.ts`), and the Pay card
+(`src/components/PayCard.tsx`) shows Coinbase's own Apple Pay button in a
+WebView for the person to tap. It works only on a real iPhone with Apple
+Pay; in sandbox (`CDP_ONRAMP_SANDBOX=1`) the simulator shows a test sheet.
 
 ## Screens
 
@@ -91,12 +95,10 @@ With `EXPO_PUBLIC_WREN_API_HOST` unset the app still builds, signs in with
 Privy, and renders every screen; it just can't fetch or post anything (Home
 keeps *Send*, Amount restores *Continue*, etc).
 
-> **Server note.** Today the server's `/api/app/*` routes authenticate on the
-> `{user, token}` CDP session minted by `/api/agent/app/session`. Moving Wren
-> to Privy means the server needs to accept a Privy access token under the
-> same `{user, token}` contract (or mint its own session from the Privy
-> identity token). That change is out of scope for this repo — track it in
-> the channels service, not here.
+> **Server note.** Sign-in sends the Privy access token to
+> `POST /api/app/privy-session`, which mints the `{user, token}` session the
+> other `/api/app/*` routes check. That SMS sign-in also stamps the phone as
+> verified for Coinbase's Apple Pay (it must be under 60 days old).
 
 ## iOS permissions
 

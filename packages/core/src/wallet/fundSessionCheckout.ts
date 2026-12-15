@@ -38,8 +38,18 @@ export function clientIpFromRequest(req: Pick<Request, "headers" | "ip" | "socke
     req.ip ||
     req.socket.remoteAddress ||
     "";
-  if (!raw || raw === "1.1.1.1") return undefined;
-  return raw;
+  const ip = raw.replace(/^::ffff:/, "");
+  if (!ip || ip === "1.1.1.1" || isPrivateIp(ip)) return undefined;
+  return ip;
+}
+
+/** Loopback, private and link-local addresses: Coinbase refuses them as a buyer's IP. */
+export function isPrivateIp(ip: string): boolean {
+  if (ip === "::1" || ip === "localhost" || /^f[cd]/i.test(ip) || /^fe80:/i.test(ip)) return true;
+  const m = ip.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 
 export interface MaterializedFundCheckout {

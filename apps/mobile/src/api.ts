@@ -279,7 +279,7 @@ export async function pollConnectCode(
   return { status: raw.status === 'expired' ? 'expired' : 'waiting' };
 }
 
-// What a send costs before Pay: $2.99 to send (free the first time) plus the
+// What a send costs before Pay: $1 to send (free the first time) plus the
 // card cost at what Coinbase charges. GET /api/app/send-quote.
 export type SendQuote = {
   stockUsd: number;
@@ -298,7 +298,8 @@ export function getSendQuote(usd: number, payFrom: PayFrom = 'card'): Promise<Se
 // ---------- Apple Pay (Coinbase) ----------
 // POST /api/app/apple-pay { amount } → { url } for Coinbase's Apple Pay page,
 // loaded in a WebView. 409 need_email / need_email_code until the email is
-// verified once (POST /api/app/apple-pay/email, then /verify).
+// verified once (POST /api/app/apple-pay/email, then /verify); 409
+// need_phone_code when the last SMS sign-in is too old for Coinbase.
 
 export type ApplePayStart = { url: string; orderId: string | null };
 
@@ -309,6 +310,15 @@ export async function startApplePay(amount: number): Promise<ApplePayStart> {
   });
   if (!raw.url) throw new ApiError('Bad response from server.', 500, raw);
   return { url: raw.url, orderId: raw.orderId ?? null };
+}
+
+export type ApplePayOrderStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+/** Where a Coinbase Apple Pay order stands (GET /api/app/apple-pay/:orderId). */
+export async function getApplePayOrder(
+  orderId: string,
+): Promise<{ status: ApplePayOrderStatus; txHash: string | null }> {
+  return request(`/api/app/apple-pay/${encodeURIComponent(orderId)}`);
 }
 
 export async function sendApplePayEmail(email: string): Promise<void> {

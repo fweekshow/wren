@@ -31,6 +31,7 @@ import { connectDb } from "@/discovery/db.js";
 import { ContactsAdapter } from "@/messaging/contacts.adapter.js";
 import { SenderIdMigration } from "@/messaging/senderId.migration.js";
 import { SmsConsentAdapter } from "@/messaging/smsConsent.adapter.js";
+import { OnrampWebhookOrdersAdapter } from "@/wallet/onrampWebhookOrders.js";
 import { imessageLiveness } from "@/imessage/liveness.js";
 import { WebhookDeliveryAdapter } from "@/imessage/webhook.adapter.js";
 import { buildSpectrumWebhookRoute } from "@/imessage/webhook.route.js";
@@ -110,6 +111,7 @@ export async function runChannelsApp(): Promise<void> {
       () => WebhookDeliveryAdapter.createTable(),
       () => WhatsappCursorAdapter.createTable(),
       () => SmsConsentAdapter.createTable(),
+      () => OnrampWebhookOrdersAdapter.createTable(),
     ];
     for (const setup of tableSetups) {
       await setup();
@@ -170,9 +172,10 @@ export async function runChannelsApp(): Promise<void> {
     );
   }
 
+  // Before express.json(): the Coinbase signature covers the raw body.
+  mountOnrampWebhookApi(app);
   app.use(express.json());
   mountFundSessionApi(app);
-  mountOnrampWebhookApi(app);
   mountAppApi(app);
   mountWrenApi(app);
   mountMuseApi(app);

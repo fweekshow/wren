@@ -5,7 +5,17 @@ vi.mock("@/utils/logger.js", () => ({
 }));
 
 import { listSpotBuyableOffers, STOCK_CATALOG } from "@/discovery/doppler/stockCatalog.js";
-import { catalogNavFeeds, navFeedFor, navFeeds, parseNavFeeds, resetNavFeedsCache, withNavFeed } from "./navFeeds.js";
+import {
+  allWeekFeedFor,
+  catalogNavFeeds,
+  mergeNavFeeds,
+  navFeedFor,
+  navFeeds,
+  parseChainlinkDirectory,
+  parseNavFeeds,
+  resetNavFeedsCache,
+  withNavFeed,
+} from "./navFeeds.js";
 
 const offer = (symbol: string) => STOCK_CATALOG.find((o) => o.symbol === symbol)!;
 const AAPL = offer("AAPLc");
@@ -17,6 +27,12 @@ const official = (pairs: [string, string][]) =>
   new Response(JSON.stringify({ nav_feeds: pairs.map(([c, f]) => ({ contract_address: c, nav_feed_address: f })) }), {
     status: 200,
   });
+
+/** Chainlink's directory shape: rows with a name and a proxy address. */
+const directory = (rows: [string, string][]) =>
+  new Response(JSON.stringify(rows.map(([name, proxyAddress]) => ({ name, proxyAddress }))), { status: 200 });
+const AMD = offer("AMDc");
+const DIR_FEED = "0x2222222222222222222222222222222222222222";
 
 const listed = async () => withNavFeed(listSpotBuyableOffers(), await navFeeds()).map((o) => o.symbol);
 
@@ -35,12 +51,76 @@ describe("parseNavFeeds", () => {
   });
 });
 
+describe("parseChainlinkDirectory", () => {
+  it("maps Coinbase stock feeds to catalog tokens, with or without / USD", () => {
+    const feeds = parseChainlinkDirectory([
+      { name: "Coinbase AMD / USD", proxyAddress: DIR_FEED },
+      { name: "Coinbase AAPL", proxyAddress: NEW_FEED },
+    ])!;
+    expect(feeds.get(AMD.address.toLowerCase())).toBe(DIR_FEED);
+    expect(feeds.get(AAPL.address.toLowerCase())).toBe(NEW_FEED);
+  });
+
+  it("skips 24/7 variants, other feeds, unknown tickers and bad rows", () => {
+    const feeds = parseChainlinkDirectory([
+      { name: "Coinbase NVDA (24/7)", proxyAddress: DIR_FEED },
+      { name: "ETH / USD", proxyAddress: DIR_FEED },
+      { name: "Coinbase ZZZZ / USD", proxyAddress: DIR_FEED },
+      { name: "Coinbase AMD / USD", proxyAddress: "nope" },
+      {},
+    ])!;
+    expect(feeds.size).toBe(0);
+    expect(parseChainlinkDirectory({ feeds: [] })).toBeNull();
+  });
+});
+
+describe("parseChainlinkDirectory, 24/7", () => {
+  it("picks only the (24/7) feeds", () => {
+    const NVDA = offer("NVDAc");
+    const feeds = parseChainlinkDirectory(
+      [
+        { name: "Coinbase NVDA (24/7)", proxyAddress: DIR_FEED },
+        { name: "Coinbase NVDA", proxyAddress: NEW_FEED },
+        { name: "Coinbase AMD / USD", proxyAddress: NEW_FEED },
+      ],
+      { allWeek: true },
+    )!;
+    expect(feeds.size).toBe(1);
+    expect(feeds.get(NVDA.address.toLowerCase())).toBe(DIR_FEED);
+  });
+});
+
+describe("mergeNavFeeds", () => {
+  it("adds directory-only feeds and keeps Coinbase's address on a conflict", () => {
+    const coinbase = new Map([[AAPL.address.toLowerCase(), AAPL.feedAddress!]]);
+    const dir = new Map([
+      [AAPL.address.toLowerCase(), DIR_FEED],
+      [AMD.address.toLowerCase(), DIR_FEED],
+    ]) as Map<string, `0x${string}`>;
+    const merged = mergeNavFeeds(coinbase as Map<string, `0x${string}`>, dir)!;
+    expect(merged.get(AAPL.address.toLowerCase())).toBe(AAPL.feedAddress);
+    expect(merged.get(AMD.address.toLowerCase())).toBe(DIR_FEED);
+  });
+
+  it("is null when neither source has anything", () => {
+    expect(mergeNavFeeds(null, null)).toBeNull();
+    expect(mergeNavFeeds(new Map(), null)).toBeNull();
+  });
+});
+
 describe("listing gate", () => {
   const fetchMock = vi.fn();
+  // Coinbase's list comes from fetchMock; Chainlink's directory from dirMock
+  // (down unless a test says otherwise).
+  const dirMock = vi.fn();
   beforeEach(() => {
     resetNavFeedsCache();
     fetchMock.mockReset();
-    vi.stubGlobal("fetch", fetchMock);
+    dirMock.mockReset();
+    dirMock.mockImplementation(async () => new Response("down", { status: 503 }));
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      String(url).includes("reference-data-directory") ? dirMock(url, init) : fetchMock(url, init),
+    );
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -76,6 +156,37 @@ describe("listing gate", () => {
     resetNavFeedsCache();
     fetchMock.mockResolvedValueOnce(official([]));
     expect((await navFeeds()).size).toBe(catalogNavFeeds().size);
+  });
+
+  it("lists a stock Chainlink's directory has before Coinbase's list does", async () => {
+    fetchMock.mockResolvedValue(official([[AAPL.address, AAPL.feedAddress!]]));
+    dirMock.mockImplementation(async () => directory([["Coinbase AMD / USD", DIR_FEED]]));
+    expect(await listed()).toEqual(expect.arrayContaining(["AAPLc", "AMDc"]));
+    expect(await navFeedFor(AMD.address)).toBe(DIR_FEED);
+  });
+
+  it("uses the directory alone when Coinbase's list is down", async () => {
+    fetchMock.mockRejectedValue(new Error("timeout"));
+    dirMock.mockImplementation(async () => directory([["Coinbase AMD / USD", DIR_FEED]]));
+    expect(await listed()).toEqual(["AMDc"]);
+  });
+
+  it("gives a stock's 24/7 feed, but only for a stock with a regular feed", async () => {
+    fetchMock.mockResolvedValue(official([[AAPL.address, AAPL.feedAddress!]]));
+    dirMock.mockImplementation(async () =>
+      directory([
+        ["Coinbase AAPL (24/7)", DIR_FEED],
+        ["Coinbase UBER (24/7)", NEW_FEED],
+      ]),
+    );
+    expect(await allWeekFeedFor(AAPL.address)).toBe(DIR_FEED);
+    expect(await allWeekFeedFor(UBER.address)).toBeNull();
+    expect(await listed()).not.toContain("UBERc");
+  });
+
+  it("has no 24/7 feeds when the directory is down", async () => {
+    fetchMock.mockResolvedValue(official([[AAPL.address, AAPL.feedAddress!]]));
+    expect(await allWeekFeedFor(AAPL.address)).toBeNull();
   });
 
   it("caches the official list", async () => {

@@ -19,10 +19,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { color, font, layout, radius, spacing, type } from '../theme';
+import { color, font, layout, personColor, quietColor, radius, spacing, stackColors, type } from '../theme';
 import { SearchField } from '../components/SearchField';
 import { PersonTile } from '../components/PersonTile';
-import { Avatar } from '../components/Avatar';
 import { HeaderBack } from '../components/HeaderBack';
 import { Button } from '../components/Button';
 import {
@@ -35,7 +34,7 @@ import {
   toE164 as contactE164,
 } from '../contacts';
 import { getPeople, importContacts } from '../api';
-import { SectionLabel } from '../components/Market';
+import { PersonCard, SectionLabel } from '../components/Market';
 import { copy } from '../copy';
 import { COUNTRIES, type Country } from '../countries';
 import { CountryPickerScreen } from './CountryPickerScreen';
@@ -168,9 +167,12 @@ export function SomeoneScreen({ onBack, onPick, recentIds }: Props) {
   // Empty sections are dropped so ListEmptyComponent can render.
   const labelled = onWren.length > 0 && rest.length > 0;
   const sections = [
-    { key: 'wren', title: labelled ? copy.onWrenLabel : '', data: onWrenShown },
-    { key: 'rest', title: labelled ? copy.notOnWren : '', data: restShown },
+    { key: 'wren', title: '', data: onWrenShown },
+    { key: 'rest', title: labelled ? copy.inviteLabel : '', data: restShown },
   ].filter((s) => s.data.length > 0);
+  // Same cards as Friends: people on Wren in their color, everyone else gray.
+  const wrenColors = useMemo(() => stackColors(onWrenShown.map((p) => personColor(p.firstName))), [onWrenShown]);
+  const restColors = useMemo(() => restShown.map(() => quietColor), [restShown]);
 
   const typedPhone = toE164(theirNumber, country.dial);
   const canAdd = theirName.trim().length > 0 && !!typedPhone;
@@ -254,25 +256,19 @@ export function SomeoneScreen({ onBack, onPick, recentIds }: Props) {
               stickySectionHeadersEnabled={false}
               contentContainerStyle={styles.listPad}
               renderItem={({ item, index, section }) => {
-                const last = index === section.data.length - 1;
                 const showLast = dupFirst.has(item.firstLower) && item.lastName;
+                const name = showLast ? `${item.firstName} ${item.lastName}` : item.firstName;
+                const quiet = section.key === 'rest';
                 return (
-                  <Pressable style={styles.row} onPress={() => onPick(item)}>
-                    <Avatar name={item.firstName} size={44} />
-                    <View style={styles.rowText}>
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-                        <Text style={styles.name} numberOfLines={1}>
-                          {item.firstName}
-                        </Text>
-                        {showLast && (
-                          <Text style={styles.last} numberOfLines={1}>
-                            {item.lastName}
-                          </Text>
-                        )}
-                      </View>
-                    </View>
-                    {!last && <View style={styles.hairline} />}
-                  </Pressable>
+                  <PersonCard
+                    first={index === 0}
+                    colors={(quiet ? restColors : wrenColors)[index]}
+                    quiet={quiet}
+                    name={name}
+                    line={item.hasE164 ? undefined : copy.needsCountryCode}
+                    onPress={() => onPick(item)}
+                    onSend={() => onPick(item)}
+                  />
                 );
               }}
               ListEmptyComponent={
@@ -293,6 +289,7 @@ export function SomeoneScreen({ onBack, onPick, recentIds }: Props) {
                 section.title ? (
                   <View style={styles.sectionLabel}>
                     <SectionLabel>{section.title}</SectionLabel>
+                    <Text style={styles.sectionNote}>{copy.notOnWrenNote}</Text>
                   </View>
                 ) : null
               }
@@ -330,26 +327,9 @@ const styles = StyleSheet.create({
   titleText: { ...type.headline, color: color.ink },
   search: { paddingHorizontal: spacing.screenPad, paddingTop: 24, paddingBottom: 8 },
   recentsRow: { paddingHorizontal: 24, paddingVertical: 8, gap: 0 },
-  listPad: { paddingHorizontal: spacing.screenPad, paddingTop: 8, paddingBottom: 40 },
-  sectionLabel: { paddingHorizontal: 8, paddingTop: 20, paddingBottom: 4 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-  },
-  rowText: { flex: 1, minWidth: 0 },
-  name: { ...type.body, color: color.textPrimary },
-  last: { ...type.bodyRegular, color: color.textTertiary },
-  hairline: {
-    position: 'absolute',
-    left: 66,
-    right: 8,
-    bottom: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: color.hairline,
-  },
+  listPad: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },
+  sectionLabel: { paddingHorizontal: spacing.screenPad - 16, paddingTop: 24, paddingBottom: 12 },
+  sectionNote: { ...type.caption, color: color.textSecondary, marginTop: 4 },
   empty: {
     ...type.bodyRegular,
     color: color.textSecondary,

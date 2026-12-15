@@ -39,7 +39,7 @@ import { sendPush } from "@/messaging/wrenOutbound.js";
 import { createConnectCode, pollConnectCode } from "@/messaging/wrenConnect.js";
 import { createPortfolioAccessToken } from "@/portfolio/access.js";
 import { logger } from "@/utils/logger.js";
-import { ApplePayError, startAppApplePay } from "@/wallet/appApplePay.js";
+import { ApplePayError, getAppApplePayOrder, startAppApplePay } from "@/wallet/appApplePay.js";
 import { issueEmailOtp, verifyEmailOtp } from "@/wallet/emailOtp.js";
 import { clientIpFromRequest } from "@/wallet/fundSessionCheckout.js";
 import { connectTargets, privySession } from "../../../../apps/channels-server/src/routes/privySession.js";
@@ -155,6 +155,25 @@ router.post("/api/app/apple-pay", json, async (req, res) => {
   }
 });
 
+// GET /api/app/apple-pay/:orderId → { status, txHash } so the app can stop
+// waiting as soon as Coinbase says the order completed or failed.
+router.get("/api/app/apple-pay/:orderId", async (req: Request, res: Response) => {
+  const user = authedSender(req, res);
+  if (!user) return;
+  try {
+    const result = await getAppApplePayOrder({ phone: user, orderId: String(req.params.orderId) });
+    if (!result) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json(result);
+  } catch (err) {
+    logger.error({ err }, "GET /api/app/apple-pay/:orderId");
+    res.status(502).json({ error: "unavailable" });
+  }
+});
+
 router.post("/api/app/apple-pay/email", json, async (req, res) => {
   const user = authedSender(req, res);
   if (!user) return;
@@ -189,7 +208,7 @@ router.post("/api/app/apple-pay/verify", json, async (req, res) => {
   }
 });
 
-// What a send would cost, before Pay: $2.99 to send (free the first time),
+// What a send would cost, before Pay: $1 to send (free the first time),
 // plus the card cost at what Coinbase charges.
 router.get("/api/app/send-quote", async (req: Request, res: Response) => {
   const user = authedSender(req, res);

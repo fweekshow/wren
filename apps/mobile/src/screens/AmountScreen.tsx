@@ -36,6 +36,7 @@ import {
 import { copy } from '../copy';
 import { track } from '../observe';
 import { usd2 } from '../fees';
+import { formatPhone } from '../format';
 import type { Person } from '../contacts';
 
 type Props = {
@@ -222,9 +223,11 @@ export function AmountScreen({ person, phone, initialSymbol, onBack, onSent, onC
             fitWidth={bubbleWidth - 48}
           />
         </BubbleCard>
+        {/* Who it goes to, with the full number, before anything is paid. */}
         <Text style={styles.to}>
           {copy.amountTo} {person.firstName}
         </Text>
+        <Text style={styles.toPhone}>{formatPhone(phone)}</Text>
       </View>
       {symbol ? (
         <ChosenStock
@@ -303,6 +306,12 @@ const styles = StyleSheet.create({
     color: color.textSecondary,
     alignSelf: 'flex-end',
     marginTop: 8,
+  },
+  toPhone: {
+    ...type.price,
+    color: color.textSecondary,
+    alignSelf: 'flex-end',
+    marginTop: 2,
   },
   keypadWrap: {
     paddingHorizontal: 32,
